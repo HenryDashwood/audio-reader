@@ -36,6 +36,15 @@ class SharedArticlesTest {
         assertTrue(runCatching { SharedArticles.parse("https://example.com", html = "é".repeat(1_000_001)) }.isFailure)
         assertTrue(runCatching { SharedArticles.parse("x".repeat(2_000_001)) }.isFailure)
     }
+    @Test fun preparedBrowserArticlesHaveRoomForEmbeddedImages() {
+        val html = "<article><p>Opening.</p><img src=\"data:image/png;base64,${"A".repeat(2_100_000)}\"></article>"
+        val url = "https://example.com/story"
+        assertTrue(runCatching { SharedArticles.parse(url, html = html) }.isFailure)
+        val capture = SharedArticles.parse(url, html = html, contentFormat = "article")
+        assertEquals("Opening.", capture.preview)
+        assertEquals("article", capture.pending().contentFormat)
+        assertEquals(html, capture.pending().html)
+    }
     @Test fun sharedHtmlPreviewIsPlainTextAndRetainsPayloadForBackendSanitization() {
         val html = "<script>bad()</script><style>hidden</style><form>private input</form><article><p>Hello <b>world</b>.</p></article>"
         val input = SharedArticles.parse("https://example.com", "T".repeat(600), html)

@@ -179,6 +179,49 @@ struct BrowserCaptureReliabilityTests {
         #expect(html.contains("final conclusion"))
     }
 
+    @Test func markdownPostRetainsOrderedTextAndLargeInlineImages() async throws {
+        let url = "https://vitalik.eth.limo/general/2026/11/28/contra_scott_on_sura.html"
+        let result = try await capture(resource("markdown-post"), url: url, setup: """
+            const canvas = document.createElement('canvas');
+            canvas.width = 480;
+            canvas.height = 400;
+            const context = canvas.getContext('2d');
+            const pixels = context.createImageData(canvas.width, canvas.height);
+            let state = 2026;
+            for (let i = 0; i < pixels.data.length; i++) {
+                state = Math.imul(1664525, state) + 1013904223 | 0;
+                pixels.data[i] = i % 4 === 3 ? 255 : state >>> 24;
+            }
+            context.putImageData(pixels, 0, 0);
+            const image = document.querySelector('#doc img');
+            image.src = canvas.toDataURL('image/png');
+            image.after(image.cloneNode(), image.cloneNode());
+            """)
+        let html = try #require(result["html"])
+        #expect(result["status"] == "captured")
+        #expect(result["title"] == "A field survey in six parts")
+        #expect(result["preview"] == "Opening note.")
+        #expect(html.utf8.count > 2_000_000)
+        #expect(html.components(separatedBy: "data:image/png;base64,").count == 4)
+        var previous = html.startIndex
+        for text in ["Opening note.", "The survey site", "Caption beside the first reading.", "The equipment",
+                     "Calibrate the meter.", "Record the reading.", "The western bank", "A short quotation.",
+                     "<h2>The eastern bank</h2>", "Seasonal changes", "Final observations", "Closing note.", "Postscript."] {
+            let range = try #require(html.range(of: text, range: previous..<html.endIndex))
+            previous = range.upperBound
+            #expect(html.components(separatedBy: text).count == 2, "Expected one occurrence of \(text)")
+        }
+        #expect(html.contains("alt=\"Meter screen\""))
+        for excluded in ["Dark Mode Toggle", "See all posts", "Private draft note.", "Unrelated page sidebar."] {
+            #expect(!html.contains(excluded))
+        }
+        let view = WKWebView()
+        let loader = ReliabilityPageLoader()
+        await loader.load(html, into: view, url: try #require(URL(string: url)))
+        let loaded = try await view.evaluateJavaScript("Array.from(document.images, image => image.naturalWidth)")
+        #expect(loaded as? [Int] == [480, 480, 480])
+    }
+
     @Test func uncertainKnownLayoutSavesOnlyTheLink() async throws {
         let raw = try resource("short-gallery").replacingOccurrences(of: "class=\"beat-content\"", with: "class=\"unknown\"")
         let result = try await capture(raw, url: "https://simonwillison.net/2026/Sep/12/sighting-399708714/")

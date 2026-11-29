@@ -257,6 +257,27 @@ class ArticleReaderTest {
         capture("article-static-chart")
     }
 
+    @Test fun embeddedRasterImagesRenderInTheSavedArticle() {
+        val png = android.graphics.Bitmap.createBitmap(32, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        png.eraseColor(android.graphics.Color.BLUE)
+        val bytes = java.io.ByteArrayOutputStream()
+        assertTrue(png.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes))
+        val source = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(bytes.toByteArray())
+        val item = RichArticleSample.item.copy(
+            text = "Opening paragraph. A river reading. Closing paragraph.",
+            html = """<p>Opening paragraph.</p><figure><img src="$source" alt="Water gauge">
+                <figcaption>A river reading.</figcaption></figure><p>Closing paragraph.</p>""",
+        )
+        compose.runOnUiThread { compose.activity.setContent { MagpieTheme { ArticleReader(item, "") } } }
+        val view = browser()
+        compose.waitUntil(10_000) {
+            inspect(view, "({loaded: document.querySelector('figure img')?.naturalWidth === 32})").getBoolean("loaded")
+        }
+        val result = inspect(view, "({alt: document.querySelector('figure img').alt, caption: document.querySelector('figcaption').textContent})")
+        assertEquals("Water gauge", result.getString("alt"))
+        assertEquals("A river reading.", result.getString("caption"))
+    }
+
     @Test fun videoFramesRunInIsolationWithAppReferrerAndFitTheReader() {
         val ran = java.util.concurrent.atomic.AtomicBoolean(false)
         val referrer = AtomicReference<String?>(null)

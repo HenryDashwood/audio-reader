@@ -187,6 +187,7 @@ var MagpieCapturePolicy = {
         var url = new URL(address);
         if (['canarymedia.com', 'www.canarymedia.com'].includes(url.hostname) && url.pathname.startsWith('/articles/')) return 'split-prose';
         if (url.hostname === 'simonwillison.net' && /^\/\d{4}\/[A-Za-z]{3}\/\d{1,2}\/sighting-[0-9]+\/$/.test(url.pathname)) return 'illustrated-note';
+        if (url.hostname === 'vitalik.eth.limo' && /^\/general\/\d{4}\/\d{2}\/\d{2}\/[^/]+\.html$/.test(url.pathname)) return 'markdown-post';
         return null;
     }
 };

@@ -131,10 +131,18 @@ var MagpieCapture = {
             });
         }
         source = source || this.webImage(live.getAttribute('src'), base);
+        if (!source) {
+            var embedded = (live.getAttribute('src') || '').trim();
+            if (this.inlineRaster(embedded) || /^data:image\/svg\+xml;base64,/.test(embedded)) source = embedded;
+            else if (/^data:/i.test(embedded)) clone.removeAttribute('src');
+        }
         if (source) clone.setAttribute('src', source);
         ['srcset', 'sizes', 'data-srcset', 'data-src', 'data-original', 'data-lazy-src', 'loading'].forEach(function (key) {
             clone.removeAttribute(key);
         });
+    },
+    inlineRaster: function (value) {
+        return /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=\s]+$/i.test(value);
     },
     publisherBody: function (page, address, source) {
         var layout = MagpieCapturePolicy.layout(address), body = page.createElement('article');
@@ -193,6 +201,24 @@ var MagpieCapture = {
             if (!body.querySelector('img') || !Array.from(body.querySelectorAll('p')).some(function (p) { return p.textContent.trim(); })) {
                 throw new Error('Incomplete sighting');
             }
+        } else if (layout === 'markdown-post') {
+            var posts = page.querySelectorAll('div#doc.markdown-body');
+            if (posts.length !== 1) throw new Error('no-article');
+            var postHeadings = posts[0].querySelectorAll(':scope > h1');
+            var normalise = function (text) { return text.replace(/\s+/g, ' ').trim(); };
+            if (postHeadings.length !== 1 || !normalise(source.title) || normalise(postHeadings[0].textContent) !== normalise(source.title)) {
+                throw new Error('no-article');
+            }
+            // The generated post is a single stream of sibling blocks. Copy
+            // it in document order, skipping the header's date and index link.
+            for (var node = postHeadings[0]; node; node = node.nextSibling) body.appendChild(node.cloneNode(true));
+            var header = body.firstElementChild.nextElementSibling;
+            while (header && ['SMALL', 'BR', 'META', 'TITLE'].includes(header.tagName)) {
+                var next = header.nextElementSibling;
+                header.remove();
+                header = next;
+            }
+            if (!Array.from(body.querySelectorAll('p')).some(function (p) { return p.textContent.trim(); })) throw new Error('no-article');
         } else { return null; }
         body.querySelectorAll('script, style, form, nav, aside, footer, article, .prose-sans').forEach(function (node) { node.remove(); });
         if (layout === 'split-prose'

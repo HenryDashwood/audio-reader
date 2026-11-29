@@ -40,7 +40,7 @@ class SaveRequest(BaseModel):
     url: HttpUrl | None = None
     episode_id: int | None = None
     title: str | None = Field(default=None, max_length=500)
-    html: str | None = Field(default=None, max_length=2_000_000)
+    html: str | None = Field(default=None, max_length=4_000_000)
     content_format: Literal["page", "article", "pdf"] = "page"
 
     @model_validator(mode="after")
@@ -49,6 +49,10 @@ class SaveRequest(BaseModel):
             raise ValueError("Provide either a URL or an episode ID")
         if self.saved_at is not None and self.saved_at.tzinfo is None:
             raise ValueError("The saved date must include a time zone")
+        if self.html:
+            size = len(self.html.encode("utf-8")) if self.content_format == "article" else len(self.html)
+            if size > (4_000_000 if self.content_format == "article" else 2_000_000):
+                raise ValueError("The article capture is too large")
         if self.url:
             normalize_url(str(self.url))
         return self

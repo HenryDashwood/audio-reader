@@ -253,6 +253,7 @@ class ArticleWebView(context: Context) : WebView(context) {
                 // CSP permits images and recognised player frames; local files and content providers
                 // remain blocked even if future markup accidentally references them.
                 if (request.url.scheme == "https") return null
+                if (request.url.scheme == "data" && ArticleImageSource.isEmbedded(request.url.toString())) return null
                 return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
             }
         }

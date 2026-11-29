@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from audioreader.commands.conversation import ConversationFinished, converse
-from audioreader.commands.intents import Action, Speaker, Turn
+from audioreader.commands.intents import Action, CommandStatus, Speaker, Turn
 from audioreader.config import REPO_ROOT, settings
 from audioreader.models import Base, Feed, PlaybackPosition, User
 from audioreader.schemas import CommandRequest
@@ -101,6 +101,26 @@ SCENARIOS = (
         removed=REST_IS_POLITICS,
         speed=1.5,
         labels=("History", "Politics"),
+    ),
+    Scenario(
+        "unsubscribe-polite-full-label",
+        "Please stop following The Rest Is.",
+        ("The Rest Is Politics",),
+        removed=REST_IS_POLITICS,
+        labels=("History", "Politics"),
+    ),
+    Scenario(
+        "unsubscribe-withdrawn",
+        "Please unsubscribe me from The Rest Is.",
+        ("Actually, never mind.",),
+        labels=("History", "Politics"),
+    ),
+    Scenario(
+        "newsletter-by-subject-after-question",
+        "Subscribe to the newsletter.",
+        ("The Money Stuff one",),
+        added=MONEY_STUFF,
+        labels=("Matt Levine", "Benedict Evans"),
     ),
 )
 
@@ -200,6 +220,8 @@ async def run_scenario(scenario, world, factory):
                 errors.append("Unexpected persisted filing or progress change")
             if result is not None and result.expects_reply:
                 errors.append("Still unresolved after the final answer")
+            elif result is not None and result.status is not CommandStatus.COMPLETED:
+                errors.append(f"Final answer ended with {result.status.value}")
     except Exception as exc:
         errors.append(f"Provider/harness error: {type(exc).__name__}: {exc}")
     finally:

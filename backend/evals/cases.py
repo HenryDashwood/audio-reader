@@ -12,7 +12,7 @@ was set. A model that produces the right action with a clumsy sentence has
 passed; one that says the right thing and plays the wrong episode has not.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from audioreader.commands.intents import Action, Speaker, Turn
 from evals.world import NEWSLETTERS, build_world
@@ -396,7 +396,7 @@ CASES: tuple[Case, ...] = (
         id="speed-double",
         said="Play at double speed",
         expect=Expect(Action.SET_SPEED, speed=2.0),
-        why="The one transport-ish command that goes to the server rather than the phone.",
+        why="If a speed request reaches the backend, it should set the rate without starting another item.",
         tags=("speed", "test-plan"),
         question_is_acceptable=False,
     ),
@@ -651,6 +651,43 @@ CASES += (
         tags=("compound", "subscribe", "play"),
         question_is_acceptable=False,
     ),
+    Case(
+        id="latest-unheard-from-show",
+        said="Play the newest In Our Time I haven't heard yet",
+        expect=Expect(Action.PLAY_EPISODE, episode=_WORLD["in_our_time"].items[2].guid),
+        why="Apply both completion and dismissal filters before choosing the newest episode.",
+        tags=("play", "latest", "unheard"),
+        initial_states=(
+            (_latest("in_our_time"), True, False, 0.0),
+            (_WORLD["in_our_time"].items[1].guid, False, True, 0.0),
+        ),
+        question_is_acceptable=False,
+    ),
+    Case(
+        id="play-with-duration-limit",
+        said="Play the newest In Our Time that's 43 minutes or less",
+        expect=Expect(
+            Action.PLAY_EPISODE,
+            episode=next(
+                item.guid
+                for item in _WORLD["in_our_time"].items[1:]
+                if item.duration_seconds is not None and item.duration_seconds <= 43 * 60
+            ),
+        ),
+        why="The newest episode is hidden and several newer visible episodes exceed the time limit.",
+        tags=("play", "latest", "duration"),
+        initial_states=((_latest("in_our_time"), False, True, 0.0),),
+        question_is_acceptable=False,
+    ),
+    Case(
+        id="mark-current-article-read",
+        said="Mark this article as read",
+        expect=Expect(Action.MARK_PLAYED, episode=_latest("astral_codex_ten")),
+        why="Reading and listening share completion state. 'Mark as read' must file the article without starting it.",
+        tags=("filing", "article", "now-playing"),
+        now_playing=_latest("astral_codex_ten"),
+        question_is_acceptable=False,
+    ),
 )
 
 
@@ -659,6 +696,151 @@ def by_id(case_id: str) -> Case:
         if case.id == case_id:
             return case
     raise KeyError(case_id)
+
+
+def _variants(case_id: str, *phrases: tuple[str, str], kind: str = "paraphrase") -> tuple[Case, ...]:
+    base = by_id(case_id)
+    return tuple(
+        replace(base, id=f"{case_id}-{suffix}", said=said, tags=(*base.tags, kind)) for suffix, said in phrases
+    )
+
+
+CASES += (
+    *_variants(
+        "latest-of-everything",
+        ("newest-in-my-list", "Could you put on the newest thing in my list?"),
+        ("whatever-is-newest", "Whatever came out most recently, put that on."),
+    ),
+    *_variants(
+        "latest-of-named-show",
+        ("show-first", "In Our Time, the newest episode please."),
+        ("hesitation", "Can you put on, um, the latest one from In Our Time?"),
+    ),
+    *_variants(
+        "deep-catalogue-by-topic",
+        ("old-one", "Could we go back to that old In Our Time about King Athelstan?"),
+        ("topic-first", "Athelstan, the In Our Time episode. Put that on please."),
+    ),
+    *_variants(
+        "recent-by-guest",
+        ("guest-first", "Patricia Fara was on one of my podcasts. Could you play that one?"),
+        ("guest-description", "I'd like to hear the In Our Time where Patricia Fara was a guest."),
+    ),
+    *_variants(
+        "by-weekday",
+        ("from-tuesday", "Put on the one that came out on Tuesday."),
+        ("weekday-first", "Tuesday's episode, please. Can you play it?"),
+    ),
+    *_variants(
+        "article-by-name",
+        ("latest-post", "Could you read out the newest post from Astral Codex Ten?"),
+        ("spoken-article", "I'd like to listen to the latest Astral Codex Ten article."),
+    ),
+    *_variants(
+        "play-unsubscribed-show",
+        ("just-listen", "Just play the newest Infinite Monkey Cage, please. I don't want to follow it."),
+        ("what-they-last-put-out", "Put on whatever The Infinite Monkey Cage last put out."),
+    ),
+    *_variants(
+        "latest-unheard-from-show",
+        ("still-unplayed", "In Our Time, please. The most recent one that's still unplayed."),
+        ("not-listened-yet", "Put on the latest In Our Time I haven't listened to yet."),
+    ),
+    *_variants(
+        "play-with-duration-limit",
+        ("time-before-leaving", "I've got 43 minutes before I leave. Play the newest In Our Time that'll fit."),
+        ("explicit-maximum", "Can you play the latest In Our Time that's no longer than forty-three minutes?"),
+    ),
+    *_variants(
+        "subscribe-podcast",
+        ("add-to-shows", "Add The Rest Is Entertainment to the shows I follow."),
+        ("by-hosts", "Could you follow The Rest Is Entertainment, the Richard Osman and Marina Hyde podcast?"),
+    ),
+    *_variants(
+        "subscribe-by-domain",
+        ("website-spoken", "Can I get the posts from Slow Boring dot com in Magpie? Follow its RSS feed."),
+        ("follow-website", "Follow the blog at slowboring.com for me."),
+    ),
+    *_variants(
+        "unsubscribe-plain",
+        ("stop-following", "I don't want new episodes of The Rest Is Politics in my feed. Unfollow the show."),
+        ("show-first", "The Rest Is Politics. Could you take it off my subscriptions?"),
+    ),
+    *_variants(
+        "mark-this-played",
+        ("already-finished", "I've finished listening to this episode already. Mark it done."),
+        ("played-list", "Can you move the episode I'm listening to into Played?"),
+    ),
+    *_variants(
+        "mark-current-article-read",
+        ("already-read", "I've already read this one. Can you mark it as finished?"),
+        ("read-list", "Put the article you're reading into my read list."),
+    ),
+    *_variants(
+        "dismiss-this",
+        ("hide-from-latest", "Hide this episode from Latest, please."),
+        ("not-for-me", "This episode isn't for me. Take it out of my new items."),
+    ),
+    *_variants(
+        "restore-this",
+        ("dismissed-by-mistake", "I dismissed this by mistake. Put the episode back in Latest."),
+        ("make-available-again", "Can you bring this episode back? I do want it in my list."),
+    ),
+    *_variants(
+        "newsletter-approve-by-publication",
+        ("start-receiving", "I'd like to start getting Money Stuff. Approve that newsletter."),
+        ("pending-sender", "Money Stuff is in my waiting newsletters. Follow it, please."),
+    ),
+    *_variants(
+        "newsletter-block",
+        ("sender-first", "Benedict Evans. Please block that sender."),
+        ("do-not-accept", "Don't accept the newsletter from Benedict Evans. Block it."),
+    ),
+    *_variants(
+        "newsletter-address",
+        ("where-to-send", "What email address should I give a newsletter so it shows up here?"),
+        ("read-address", "Can you read out my Magpie newsletter email?"),
+    ),
+    *_variants(
+        "follow-up-answers-with-a-show-name",
+        ("bare-show-plus-please", "In Our Time, please."),
+        ("corrects-the-show", "I meant In Our Time."),
+    ),
+    *_variants(
+        "compound-play-and-speed",
+        ("speed-in-digits", "Put on the newest In Our Time at 1.5x."),
+        ("speed-first", "Set the speed to one point five and put on the latest In Our Time."),
+    ),
+    *_variants(
+        "compound-subscribe-and-play",
+        ("follow-then-play", "Follow The Infinite Monkey Cage for me, then put on the newest one."),
+        ("both-in-one", "I'd like to start following The Infinite Monkey Cage and hear its latest episode now."),
+    ),
+    *_variants(
+        "nothing-matches",
+        ("unavailable-subject-first", "Beekeeping in Tanzania. Can you put on the episode about that?"),
+    ),
+    *_variants(
+        "latest-of-named-show",
+        ("in-hour-time", "play the latest in hour time"),
+        kind="simulated-mishearing",
+    ),
+    *_variants(
+        "deep-catalogue-by-topic",
+        ("apple-stan", "put on the in our time about king apple stan"),
+        kind="simulated-mishearing",
+    ),
+    *_variants(
+        "article-by-name",
+        ("astral-code-x", "read me the newest astral code x ten"),
+        kind="simulated-mishearing",
+    ),
+    *_variants(
+        "newsletter-approve-by-publication",
+        ("money-staff", "approve the money staff newsletter"),
+        kind="simulated-mishearing",
+    ),
+)
 
 
 def select(patterns: tuple[str, ...]) -> tuple[Case, ...]:

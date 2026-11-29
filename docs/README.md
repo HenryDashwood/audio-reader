@@ -30,6 +30,7 @@ implementation notes.
 - [Combining publication sources](feed-sources.md)
 - [OPML subscription import and export](opml.md)
 - [Voice pipeline, clarification and verification](voice/pipeline.md)
+- [Voice requests and spoken test variations](voice/request-corpus.md)
 - [Siri, Shortcuts and system controls](voice/siri-shortcuts.md)
 - [Newsletter email worker](../cloudflare/email-worker/README.md)
 - [Shared natural-voice phonemizer](../native/g2p/README.md)

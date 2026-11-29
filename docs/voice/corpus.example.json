@@ -6,6 +6,24 @@
     "vocabulary": ["In Our Time", "Athelstan"]
   },
   {
+    "id": "deep-catalogue-by-topic-topic-first",
+    "path": "/path/to/recordings/athelstan-topic-first.wav",
+    "expected": "Athelstan, the In Our Time episode. Put that on please.",
+    "vocabulary": ["In Our Time", "Athelstan"]
+  },
+  {
+    "id": "latest-of-named-show-hesitation",
+    "path": "/path/to/recordings/in-our-time-hesitation.wav",
+    "expected": "Can you put on, um, the latest one from In Our Time?",
+    "vocabulary": ["In Our Time"]
+  },
+  {
+    "id": "article-by-name-latest-post",
+    "path": "/path/to/recordings/astral-codex-ten-distance.wav",
+    "expected": "Could you read out the newest post from Astral Codex Ten?",
+    "vocabulary": ["Astral Codex Ten"]
+  },
+  {
     "id": "compound-play-and-speed",
     "path": "/path/to/recordings/play-and-speed-airpods.wav",
     "expected": "Play the latest In Our Time at one and a half speed",

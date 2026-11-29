@@ -4,6 +4,13 @@ import re
 from urllib.parse import urljoin, urlsplit
 
 
+def inline_raster_format(source: str) -> str | None:
+    header, separator, _ = source.partition(",")
+    if not separator:
+        return None
+    return {"data:image/png;base64": "PNG", "data:image/jpeg;base64": "JPEG"}.get(header.lower())
+
+
 def web_image(value: str | None, base: str) -> str | None:
     if not value or not value.strip():
         return None

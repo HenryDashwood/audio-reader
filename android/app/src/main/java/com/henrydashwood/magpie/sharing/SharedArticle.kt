@@ -40,9 +40,11 @@ data class SharedArticle(val url: String, val title: String? = null, val html: S
 }
 
 object SharedArticles {
-    const val MAX_BYTES = 2_000_000
-    fun parse(text: String?, title: String? = null, html: String? = null): SharedArticle {
-        require((text?.length ?: 0) <= MAX_BYTES && (html?.toByteArray(Charsets.UTF_8)?.size ?: 0) <= MAX_BYTES) {
+    private const val MAX_BYTES = 2_000_000
+    internal const val MAX_CAPTURE_BYTES = 4_000_000
+    fun parse(text: String?, title: String? = null, html: String? = null, contentFormat: String = "page"): SharedArticle {
+        val maxHtmlBytes = if (contentFormat == "article") MAX_CAPTURE_BYTES else MAX_BYTES
+        require((text?.length ?: 0) <= MAX_BYTES && (html?.toByteArray(Charsets.UTF_8)?.size ?: 0) <= maxHtmlBytes) {
             "This page is too large to capture. Share its link instead."
         }
         val raw = text?.trim().orEmpty()
@@ -60,7 +62,7 @@ object SharedArticles {
         }?.takeIf { it.isNotBlank() }
         val pdf = runCatching { java.net.URI(urls.single()).path.lowercase().endsWith(".pdf") }.getOrDefault(false)
         return SharedArticle(urls.single(), title?.trim()?.take(500)?.takeIf { it.isNotBlank() },
-            if (pdf) null else body, contentFormat = if (pdf) "pdf" else "page", preview = if (pdf) null else preview)
+            if (pdf) null else body, contentFormat = if (pdf) "pdf" else contentFormat, preview = if (pdf) null else preview)
     }
     fun fromIntent(intent: Intent): SharedArticle {
         require(intent.action == Intent.ACTION_SEND && intent.type in listOf("text/plain", "text/html")) { "Share a web link or article to Magpie." }

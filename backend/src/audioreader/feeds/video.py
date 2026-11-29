@@ -1,11 +1,14 @@
 """Keep recognised video players without trusting publisher iframe attributes."""
 
 import re
+from html import escape
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 import trafilatura
 from lxml import html as lxml_html
+
+from audioreader.feeds.images import inline_raster_format
 
 
 def embed_url(value: str) -> str | None:
@@ -88,6 +91,15 @@ def extract_with_videos(source: str, *, favor_recall: bool = False) -> str:
         frame.attrib.clear()
         frame.text = token
         frame.tail = tail
+    images = {}
+    for image in page.iter("img"):
+        src = image.get("src", "")
+        if image_format := inline_raster_format(src):
+            # Keep base64 out of the prose extractor. Restore only images
+            # that survived inside its selected body.
+            token = f"https://magpie.invalid/image/{uuid4().hex}.{image_format.lower()}"
+            image.set("src", token)
+            images[token] = src
     result = (
         trafilatura.extract(
             page,
@@ -103,4 +115,6 @@ def extract_with_videos(source: str, *, favor_recall: bool = False) -> str:
     )
     for token, video in videos.items():
         result = result.replace(f"<p>{token}</p>", video).replace(token, video)
+    for token, src in images.items():
+        result = result.replace(token, escape(src, quote=True))
     return result

@@ -154,6 +154,28 @@ def publisher_body(page, url: str | None) -> str | None:
                 body.append(deepcopy(node))
         if not body.xpath(".//img") or not any(p.text_content().strip() for p in body.iter("p")):
             return ""
+    elif parsed.hostname == "vitalik.eth.limo" and re.fullmatch(
+        r"/general/\d{4}/\d{2}/\d{2}/[^/]+\.html", parsed.path
+    ):
+        posts = [n for n in page.iter("div") if n.get("id") == "doc" and "markdown-body" in _classes(n)]
+        if len(posts) != 1:
+            return ""
+        headings = posts[0].findall("h1")
+        titles = {" ".join(title.split()) for title in page.xpath("//title/text()") if title.strip()}
+        if len(headings) != 1 or " ".join(headings[0].text_content().split()) not in titles:
+            return ""
+        # Bypass prose scoring for this identified post. Short paragraphs,
+        # quotations, lists and captions all belong in their original order.
+        for node in [headings[0], *headings[0].itersiblings()]:
+            body.append(deepcopy(node))
+        for node in list(body)[1:]:
+            if not isinstance(node.tag, str):
+                continue
+            if node.tag not in {"small", "br", "meta", "title"}:
+                break
+            node.drop_tree()
+        if not any(p.text_content().strip() for p in body.iter("p")):
+            return ""
     else:
         return None
     for node in body.xpath(

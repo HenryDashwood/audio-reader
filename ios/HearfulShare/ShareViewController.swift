@@ -238,15 +238,13 @@ private struct ShareConfirmationView: View {
                 "Magpie turns this PDF into text you can listen to. Datalab prepares it privately for your account."
             case .ready(_, _, _, let issue, let hasText):
                 if issue == "website-sign-in" {
-                    "This site only shows the full article after you sign in. Sign in to it in Safari, then share the article again."
+                    "This site may require you to sign in to read the full article. You can share it again after signing in, or let Magpie try fetching it from the link."
                 } else if issue == "page-identity" {
-                    "The page does not match its article address. Reload it in Safari and share it again."
-                } else if issue != nil {
-                    "Magpie could not capture this article. Check that it has loaded in Safari and share it again."
+                    "The open page does not match the shared link. You can reload it in Safari, or let Magpie try fetching the article from the link."
                 } else if hasText {
                     "Article text found. Saving again updates your copy."
                 } else {
-                    "Magpie will fetch the article from this link when it saves."
+                    "Magpie will try to fetch the article text from this link when you save."
                 }
             case .saved(_, _, let preparing):
                 preparing ? "Your PDF is saved. Magpie is preparing it for reading and listening; you can close this pane." : "Your item is saved to Magpie. It will download for offline reading in the app."
@@ -279,9 +277,11 @@ private struct ShareConfirmationView: View {
             return false
         }
 
-        /// A capture problem Safari can fix: the person can go back, or keep just the link.
+        /// Safari can resolve access and identity issues before sharing again.
         var needsSafari: Bool {
-            if case .ready(_, _, _, let issue, _) = self { return issue != nil }
+            if case .ready(_, _, _, let issue, _) = self {
+                return issue == "website-sign-in" || issue == "page-identity"
+            }
             return false
         }
     }
@@ -356,7 +356,7 @@ private struct ShareConfirmationView: View {
         case .failed: .error
         case .saved: .good
         case .pdfReady: .info
-        case .ready(_, _, _, let issue, let hasText): issue != nil ? .warning : (hasText ? .good : .info)
+        case .ready(_, _, _, _, let hasText): state.needsSafari ? .warning : (hasText ? .good : .info)
         }
     }
 
@@ -404,7 +404,7 @@ private struct ShareConfirmationView: View {
             switch state {
             case .ready where state.needsSafari:
                 PrimaryButton(title: "Back to Safari", action: done)
-                Button("Save link only", action: save)
+                Button("Save from link", action: save)
                     .frame(maxWidth: .infinity, minHeight: 48)
             case .ready, .pdfReady:
                 PrimaryButton(title: "Save", action: save)
@@ -524,9 +524,10 @@ private struct ItemCard: View {
     ) {}
 }
 
-#Preview("Link only") {
+#Preview("Fetch from link") {
     ShareConfirmationView(
-        state: .ready(title: nil, url: URL(string: "https://www.example.com/article")!, preview: nil)
+        state: .ready(title: nil, url: URL(string: "https://www.example.com/article")!,
+            preview: nil, issue: "too-large", hasText: false)
     ) {}
 }
 

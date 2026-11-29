@@ -37,7 +37,10 @@ class TestWorld:
         turning into a case that can never pass."""
         known = {item.guid for show in world for item in show.items}
         for case in corpus.CASES:
-            for guid in (*case.expect.episodes, *case.never):
+            expected = [guid for step in case.expect.steps or (case.expect,) for guid in step.episodes]
+            initial = [guid for guid, *_ in case.initial_states]
+            playing = [case.now_playing] if case.now_playing else []
+            for guid in (*expected, *initial, *playing, *case.never):
                 assert guid in known, f"{case.id} refers to a missing episode {guid!r}"
 
     def test_case_ids_are_unique(self):

@@ -11,7 +11,9 @@ search is live when selected. Results can vary between runs.
 
 ```bash
 cd backend
-uv run python -m evals                                # everything
+uv run python -m evals                               # everything
+uv run python -m evals latest-of-named-show           # one request and its variants
+uv run python -m evals paraphrase simulated-mishearing # the invented variations
 uv run python -m evals play back-catalogue            # cases matching those words
 uv run python -m evals --model deepseek/deepseek-v4-flash
 uv run python -m evals --candidates 200 --repeat 3
@@ -61,6 +63,12 @@ that window. Run with `--candidates` and `--search 0` to see the old behaviour.
 
 The valuable cases are the ones that come from something going wrong. Add the
 case first, watch it fail, then fix it.
+
+The [voice request corpus guide](../../docs/voice/request-corpus.md) has
+examples to say aloud, including commands handled on the phone, and a template
+for recording a failure. Wording-only variants share the original fixture and
+expected effects in `cases.py`. Add a separate case when the expected action,
+library state or preceding turns differ. Tag field failures as `regression`.
 
 ```python
 Case(
@@ -113,9 +121,9 @@ grader — with no model and no money. That runs in the ordinary suite.
 ## What is not covered
 
 - **Transport and the sleep timer.** "Pause", "skip", "stop in twenty minutes"
-  are matched on the phone so they work with no signal, and they have their own
-  tests in `ios/HearfulTests/`. The one thing the corpus does check is that
-  "play the one about sleep" is a play request — that is a backend decision.
+  are matched on the phone so they work with no signal. They have their own
+  iOS and Android tests and spoken examples in the corpus guide. The backend
+  corpus checks that "play the one about sleep" is a play request.
 - **Speech recognition.** Cases are the text a recogniser *finished*
   producing, and that is a real blind spot rather than a detail. A request
   that reads like a mishearing here may not be one: "play the in our stand"

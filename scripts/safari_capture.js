@@ -198,7 +198,18 @@ var ExtensionPreprocessingJS = {
             });
             output.body.appendChild(body);
             var html = output.documentElement.outerHTML;
-            if (html.length > 500000) throw new Error('too-large');
+            var rasterBytes = 0;
+            body.querySelectorAll('img[src]').forEach(function (node) {
+                var src = node.getAttribute('src');
+                if (MagpieCapture.inlineRaster(src)) {
+                    if (src.length > 2000000) throw new Error('too-large');
+                    rasterBytes += src.length;
+                }
+            });
+            // Images have their own budget. The full envelope still has to
+            // fit the native inbox and the backend's article upload limit.
+            var bytes = new TextEncoder().encode(html).length;
+            if (rasterBytes > 3500000 || bytes - rasterBytes > 500000 || bytes > 4000000) throw new Error('too-large');
             var paragraph = body.querySelector('p');
             var preview = (paragraph ? paragraph.textContent : article.textContent).replace(/\s+/g, ' ').trim().slice(0, 600);
             arguments.completionFunction({ url: document.URL, title: title, html: html, preview: preview, contentFormat: 'article', status: 'captured' });

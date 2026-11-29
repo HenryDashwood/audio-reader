@@ -83,6 +83,20 @@ struct SavedArticleTests {
         }
     }
 
+    @Test func largerPreparedArticleFitsThePrivateCaptureQueue() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inbox = CaptureInbox(directory: directory)
+        let account = CaptureInbox.Account(userID: "first", server: URL(string: "https://example.com")!)
+        try inbox.configure(account)
+        let url = try #require(URL(string: "https://example.com/article"))
+        let html = String(repeating: "a", count: 2_100_000)
+        #expect(throws: CaptureInbox.InboxError.self) { try inbox.save(url: url, html: html) }
+        let capture = try inbox.save(url: url, html: html, contentFormat: "article")
+        #expect(inbox.pending(for: account).first?.id == capture.id)
+        #expect(inbox.pending(for: account).first?.html == html)
+    }
+
     @Test func offlineVersionsCannotOverwriteOneAnother() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString)

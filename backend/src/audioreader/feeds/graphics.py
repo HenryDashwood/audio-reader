@@ -1,4 +1,4 @@
-"""Render a deliberately small, inert subset of SVG as self-contained images.
+"""Keep bounded raster images and static charts as self-contained article images.
 
 Readers already support image data URLs. Keeping chart labels inside an image
 also keeps them out of narration and text-offset/bookmark calculations.
@@ -7,12 +7,20 @@ also keeps them out of narration and text-offset/bookmark calculations.
 import base64
 import binascii
 import re
+from io import BytesIO
 from uuid import uuid4
 
 from lxml import etree  # ty: ignore[unresolved-import] -- lxml.etree is a compiled extension without stubs.
 from lxml import html as lxml_html
+from PIL import Image
+
+from audioreader.feeds.images import inline_raster_format
 
 _PREFIX = "data:image/svg+xml;base64,"
+_MAX_RASTER_LENGTH = 2_000_000
+_MAX_RASTER_TOTAL = 3_500_000
+_MAX_RASTER_PIXELS = 12_000_000
+_MAX_RASTER_TOTAL_PIXELS = 36_000_000
 _NS = "http://www.w3.org/2000/svg"
 _TAGS = {
     "svg",
@@ -127,12 +135,12 @@ def static_svg(node) -> bytes | None:
 
 
 def protect_graphics(source: str) -> tuple[str, dict[str, str]]:
-    """Replace sanitized chart images with unguessable URLs during nh3 cleaning.
+    """Replace validated image sources with unguessable URLs during nh3 cleaning.
 
     Do not enable arbitrary data: URLs in nh3. Previously generated images are
     decoded and rebuilt too, so repeated sanitization stays safe and stable.
     """
-    if "<svg" not in source.lower() and _PREFIX not in source:
+    if "<svg" not in source.lower() and "data:image/" not in source.lower():
         return source, {}
     page = lxml_html.fragment_fromstring(source, create_parent="div")
     replacements = {}
@@ -168,4 +176,30 @@ def protect_graphics(source: str) -> tuple[str, dict[str, str]]:
         image.set("src", token)
         image.tail = node.tail
         node.getparent().replace(node, image)
+    remaining_length = _MAX_RASTER_TOTAL
+    remaining_pixels = _MAX_RASTER_TOTAL_PIXELS
+    for node in page.iter("img"):
+        src = node.get("src", "")
+        image_format = inline_raster_format(src)
+        if image_format is None:
+            continue
+        # A failed image keeps its alt text and surrounding caption.
+        del node.attrib["src"]
+        if len(src) > min(_MAX_RASTER_LENGTH, remaining_length):
+            continue
+        remaining_length -= len(src)
+        canonical = re.sub(r"\s+", "", src.partition(",")[2])
+        try:
+            data = base64.b64decode(canonical, validate=True)
+            with Image.open(BytesIO(data), formats=[image_format]) as image:
+                pixels = image.width * image.height
+                if pixels > min(_MAX_RASTER_PIXELS, remaining_pixels) or getattr(image, "is_animated", False):
+                    continue
+                remaining_pixels -= pixels
+                image.load()
+        except ValueError, OSError, Image.DecompressionBombError:
+            continue
+        token = f"https://magpie.invalid/image/{uuid4().hex}"
+        replacements[token] = f"data:image/{image_format.lower()};base64,{base64.b64encode(data).decode('ascii')}"
+        node.set("src", token)
     return lxml_html.tostring(page, encoding="unicode")[5:-6], replacements

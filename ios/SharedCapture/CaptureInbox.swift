@@ -77,7 +77,8 @@ nonisolated struct CaptureInbox {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
             url.user == nil, url.password == nil
         else { throw InboxError.invalidURL }
-        guard (html?.utf8.count ?? 0) <= 2_000_000 else { throw InboxError.tooLarge }
+        let maxBytes = contentFormat == "article" ? 4_000_000 : 2_000_000
+        guard (html?.utf8.count ?? 0) <= maxBytes else { throw InboxError.tooLarge }
         guard let directory else { throw InboxError.unavailable }
         let capture = Capture(
             id: UUID(), account: account, url: url, title: title.map { String($0.prefix(500)) },

@@ -84,7 +84,7 @@ restart. Offline search covers only content already known to the device.
 Saved preparation validates the content identity and successful disk write,
 runs at most three downloads concurrently, and exposes failures with Retry.
 Original captures remain queued until prepared text is stored. Text and embedded
-chart data are local; remote article images and provider-hosted videos are not
+images are local; remote article images and provider-hosted videos are not
 included in an offline save.
 
 Podcast progress and modern article bookmarks use durable account-scoped retry
@@ -227,7 +227,14 @@ and the `ArticleReaderTest` instrumentation suite when changing that allowlist.
 A physical-device share-sheet check is still required before release, especially
 signed-in Safari capture, offline saving, VoiceOver and distribution provisioning.
 
-## Static charts
+## Embedded images and static charts
+
+Magpie keeps Base64-embedded PNG and JPEG images with the article when saving
+from a browser or fetching a link. The backend checks the image format and
+bounds the encoded size and decoded dimensions before storing the image. A
+captured article can contain up to 3.5 MB of inline raster data within its 4 MB
+upload limit. The image stays in its original position and works offline, with
+its alt text and written caption. Remote images continue to use their web URLs.
 
 Supported inline SVG charts become self-contained SVG image elements during
 backend sanitization. The SVG is rebuilt from a small allowlist of static shapes,

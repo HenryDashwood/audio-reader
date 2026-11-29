@@ -2975,6 +2975,7 @@ var MagpieCapturePolicy = {
         var url = new URL(address);
         if (['canarymedia.com', 'www.canarymedia.com'].includes(url.hostname) && url.pathname.startsWith('/articles/')) return 'split-prose';
         if (url.hostname === 'simonwillison.net' && /^\/\d{4}\/[A-Za-z]{3}\/\d{1,2}\/sighting-[0-9]+\/$/.test(url.pathname)) return 'illustrated-note';
+        if (url.hostname === 'vitalik.eth.limo' && /^\/general\/\d{4}\/\d{2}\/\d{2}\/[^/]+\.html$/.test(url.pathname)) return 'markdown-post';
         return null;
     }
 };
@@ -3112,10 +3113,18 @@ var MagpieCapture = {
             });
         }
         source = source || this.webImage(live.getAttribute('src'), base);
+        if (!source) {
+            var embedded = (live.getAttribute('src') || '').trim();
+            if (this.inlineRaster(embedded) || /^data:image\/svg\+xml;base64,/.test(embedded)) source = embedded;
+            else if (/^data:/i.test(embedded)) clone.removeAttribute('src');
+        }
         if (source) clone.setAttribute('src', source);
         ['srcset', 'sizes', 'data-srcset', 'data-src', 'data-original', 'data-lazy-src', 'loading'].forEach(function (key) {
             clone.removeAttribute(key);
         });
+    },
+    inlineRaster: function (value) {
+        return /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=\s]+$/i.test(value);
     },
     publisherBody: function (page, address, source) {
         var layout = MagpieCapturePolicy.layout(address), body = page.createElement('article');
@@ -3174,6 +3183,24 @@ var MagpieCapture = {
             if (!body.querySelector('img') || !Array.from(body.querySelectorAll('p')).some(function (p) { return p.textContent.trim(); })) {
                 throw new Error('Incomplete sighting');
             }
+        } else if (layout === 'markdown-post') {
+            var posts = page.querySelectorAll('div#doc.markdown-body');
+            if (posts.length !== 1) throw new Error('no-article');
+            var postHeadings = posts[0].querySelectorAll(':scope > h1');
+            var normalise = function (text) { return text.replace(/\s+/g, ' ').trim(); };
+            if (postHeadings.length !== 1 || !normalise(source.title) || normalise(postHeadings[0].textContent) !== normalise(source.title)) {
+                throw new Error('no-article');
+            }
+            // The generated post is a single stream of sibling blocks. Copy
+            // it in document order, skipping the header's date and index link.
+            for (var node = postHeadings[0]; node; node = node.nextSibling) body.appendChild(node.cloneNode(true));
+            var header = body.firstElementChild.nextElementSibling;
+            while (header && ['SMALL', 'BR', 'META', 'TITLE'].includes(header.tagName)) {
+                var next = header.nextElementSibling;
+                header.remove();
+                header = next;
+            }
+            if (!Array.from(body.querySelectorAll('p')).some(function (p) { return p.textContent.trim(); })) throw new Error('no-article');
         } else { return null; }
         body.querySelectorAll('script, style, form, nav, aside, footer, article, .prose-sans').forEach(function (node) { node.remove(); });
         if (layout === 'split-prose'
@@ -3443,7 +3470,18 @@ var ExtensionPreprocessingJS = {
             });
             output.body.appendChild(body);
             var html = output.documentElement.outerHTML;
-            if (html.length > 500000) throw new Error('too-large');
+            var rasterBytes = 0;
+            body.querySelectorAll('img[src]').forEach(function (node) {
+                var src = node.getAttribute('src');
+                if (MagpieCapture.inlineRaster(src)) {
+                    if (src.length > 2000000) throw new Error('too-large');
+                    rasterBytes += src.length;
+                }
+            });
+            // Images have their own budget. The full envelope still has to
+            // fit the native inbox and the backend's article upload limit.
+            var bytes = new TextEncoder().encode(html).length;
+            if (rasterBytes > 3500000 || bytes - rasterBytes > 500000 || bytes > 4000000) throw new Error('too-large');
             var paragraph = body.querySelector('p');
             var preview = (paragraph ? paragraph.textContent : article.textContent).replace(/\s+/g, ' ').trim().slice(0, 600);
             arguments.completionFunction({ url: document.URL, title: title, html: html, preview: preview, contentFormat: 'article', status: 'captured' });

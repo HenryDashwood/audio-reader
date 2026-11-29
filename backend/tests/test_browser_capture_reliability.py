@@ -2,11 +2,14 @@
 
 import base64
 import json
+import random
+from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 from lxml import html as lxml_html
+from PIL import Image
 
 from audioreader import saved
 from audioreader.feeds import articles
@@ -65,6 +68,96 @@ def test_known_publisher_layout_changes_fail_instead_of_saving_page_chrome():
     assert saved.extract(raw.replace('class="beat-content"', 'class="unknown"'), url=url)[0] == ""
     raw, url = fixture("canary-split")
     assert saved.extract(raw.replace("<main>", "<main></main><main>"), url=url)[0] == ""
+
+
+def raster_source(image_format, size=(32, 16)):
+    pixels = random.Random(2026).randbytes(size[0] * size[1] * 3)
+    output = BytesIO()
+    Image.frombytes("RGB", size, pixels).save(output, format=image_format)
+    return f"data:image/{image_format.lower()};base64,{base64.b64encode(output.getvalue()).decode('ascii')}"
+
+
+@pytest.mark.parametrize("browser", [False, True])
+async def test_markdown_post_saves_text_and_embedded_images_in_source_order(client, monkeypatch, browser):
+    url = "https://vitalik.eth.limo/general/2026/11/28/contra_scott_on_sura.html"
+    sources = [raster_source("PNG", (480, 400))] * 3 + [raster_source("JPEG")] * 6
+    raw = (
+        (FIXTURES / "markdown-post.html")
+        .read_text()
+        .replace(
+            '<img src="data:image/png;base64,INLINE_IMAGE_PAYLOAD" alt="Meter screen">',
+            "".join(f'<img src="{src}" alt="Meter screen {index}">' for index, src in enumerate(sources)),
+        )
+    )
+
+    async def fetch(*_args, **_kwargs):
+        return raw.encode(), url
+
+    monkeypatch.setattr(saved, "fetch_public_bytes", fetch)
+    payload = {"url": url}
+    if browser:
+        body = publisher_body(lxml_html.document_fromstring(raw), url)
+        envelope = (
+            f'<html><head><title>A field survey in six parts</title><link rel="canonical" href="{url}">'
+            f"</head><body>{body}</body></html>"
+        )
+        assert 2_000_000 < len(envelope.encode()) < 4_000_000
+        payload.update(html=envelope, content_format="article")
+    response = await client.post("/saved", json=payload)
+    assert response.status_code == 200
+    item = response.json()
+    assert item["title"] == "A field survey in six parts"
+    assert item["has_text"] and not item["capture_error"]
+    prepared = await client.get(f"/episodes/{item['id']}/text")
+    assert prepared.status_code == 200
+    assert prepared.json()["text"].split("\n\n") == [
+        "A field survey in six parts",
+        "Opening note.",
+        "The survey site",
+        "The team started at the north bank, where the river bends below the footbridge "
+        "and the water slows in summer.",
+        "Caption beside the first reading.",
+        "The equipment",
+        "Calibrate the meter.",
+        "Record the reading.",
+        "The western bank",
+        "A short quotation.",
+        "The eastern bank",
+        "The eastern bank was equally quiet, though the team found a stronger current "
+        "where a tributary enters the river.",
+        "Seasonal changes",
+        "The autumn visit took place after heavy rain, making it possible "
+        "to compare the earlier results with a higher flow.",
+        "Final observations",
+        "Closing note.",
+        "Postscript.",
+    ]
+    html = prepared.json()["html"]
+    images = lxml_html.fromstring(html).xpath(".//img")
+    assert [image.get("src") for image in images] == sources
+    assert [image.get("alt") for image in images] == [f"Meter screen {i}" for i in range(9)]
+    assert html.index("Caption beside the first reading.") < html.index("<img") < html.index("The equipment")
+    assert articles.sanitised(html) == html
+
+
+def test_generic_article_retains_inline_raster_between_paragraphs():
+    source = raster_source("PNG")
+    before = "The opening paragraph describes the river and its surroundings. " * 6
+    after = "The next paragraph explains how the water levels were measured. " * 6
+    raw = f'<article><p>{before}</p><p><img src="{source}" alt="Water gauge"></p><p>{after}</p></article>'
+    html, _ = saved.extract(raw, url="https://example.com/survey")
+    assert lxml_html.fromstring(html).xpath(".//img/@src") == [source]
+    assert html.index(before.strip()) < html.index("Water gauge") < html.index(after.strip())
+
+
+def test_invalid_embedded_raster_sources_are_removed_without_losing_captions():
+    wrong_format = raster_source("JPEG").replace("image/jpeg", "image/png")
+    large = "data:image/png;base64," + "A" * 2_000_000
+    for source in ("data:image/png;base64,AAAA", wrong_format, large):
+        figure = f'<figure><img src="{source}" alt="Gauge"><figcaption>Caption.</figcaption></figure>'
+        html = articles.sanitised(figure)
+        assert "data:image/" not in html
+        assert 'alt="Gauge"' in html and "Caption." in html
 
 
 def test_generic_capture_rejects_missing_substantial_paragraphs(monkeypatch):

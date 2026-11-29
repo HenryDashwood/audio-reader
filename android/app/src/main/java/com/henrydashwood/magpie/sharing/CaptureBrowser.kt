@@ -339,13 +339,13 @@ fun HiddenPageCapture(url: String, done: (SharedArticle?) -> Unit) {
 private const val SETTLE_MILLIS = 1_000L
 
 fun decodeCapture(response: String, expectedUrl: String): SharedArticle {
-    require(response.length <= SharedArticles.MAX_BYTES * 2) { "This page is too large to capture. Save its link instead." }
+    require(response.length <= SharedArticles.MAX_CAPTURE_BYTES * 2) { "This page is too large to capture. Save its link instead." }
     val json = JSONObject(JSONTokener(response).nextValue() as String)
     val url = validateLink(json.getString("url"))
     require(url == expectedUrl && captureWebUrl(url)) { "The page changed while capturing. Try again." }
     val html = json.optString("html").takeIf { it.isNotBlank() }
     if (html == null) return SharedArticle(url, title = json.optString("title"),
         captureIssue = CaptureIssue.fromReason(json.optString("captureFailure")))
-    val article = SharedArticles.parse(url, json.optString("title"), html)
-    return article.copy(contentFormat = if (json.optString("contentFormat") == "article") "article" else "page")
+    val format = if (json.optString("contentFormat") == "article") "article" else "page"
+    return SharedArticles.parse(url, json.optString("title"), html, contentFormat = format)
 }
