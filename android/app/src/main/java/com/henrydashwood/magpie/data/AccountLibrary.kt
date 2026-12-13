@@ -758,16 +758,26 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
     }
     suspend fun awaitProgress() { progressQueue?.awaitNetwork(); articleQueue?.awaitNetwork() }
 
-    private suspend fun overlayProgress(owner: String, version: Int, fresh: Boolean) {
-        overlayArticleProgress(owner, version, fresh)
-        val entries = try { progressQueue?.entries(owner) ?: return }
+    private suspend fun <T> readProgress(version: Int, kind: String, read: suspend () -> List<T>?): List<T>? {
+        val entries = try { read() ?: return null }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             check(version)
-            mutable.value = state.value.copy(error = "Saved listening progress could not be read. Your library is still available.")
-            return
+            mutable.value = state.value.copy(error = "Saved $kind progress could not be read. Your library is still available.")
+            return null
         }
         check(version)
+        return entries
+    }
+
+    private fun publishProgress(items: List<LibraryItem>) {
+        val hidden = items.filter { it.completed || it.dismissed }.mapTo(mutableSetOf()) { it.id }
+        mutable.value = state.value.copy(items = items, latestIds = state.value.latestIds.filterNot(hidden::contains))
+    }
+
+    private suspend fun overlayProgress(owner: String, version: Int, fresh: Boolean) {
+        overlayArticleProgress(owner, version, fresh)
+        val entries = readProgress(version, "listening") { progressQueue?.entries(owner) } ?: return
         val byId = entries.filter { !it.blocked && it.guards.isEmpty() && it.sampled }.associateBy { it.episodeId }
         val items = state.value.items.map { item ->
             val entry = byId[item.episodeId]
@@ -775,19 +785,11 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
             else item.copy(remotePositionMs = if (entry.latest.completed) 0 else (entry.latest.seconds * 1000).toLong(),
                 completed = entry.latest.completed, dismissed = entry.dismissed, progressRevision = entry.baselineRevision)
         }
-        mutable.value = state.value.copy(items = items,
-            latestIds = state.value.latestIds.filter { id -> items.none { it.id == id && (it.completed || it.dismissed) } })
+        publishProgress(items)
     }
 
     private suspend fun overlayArticleProgress(owner: String, version: Int, fresh: Boolean) {
-        val entries = try { articleQueue?.entries(owner) ?: return }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) {
-            check(version)
-            mutable.value = state.value.copy(error = "Saved article progress could not be read. Your library is still available.")
-            return
-        }
-        check(version)
+        val entries = readProgress(version, "article") { articleQueue?.entries(owner) } ?: return
         val byId = entries.filter { !it.blocked && it.guards.isEmpty() && it.sampled }.associateBy { it.episodeId }
         val items = state.value.items.map { item ->
             val entry = byId[item.episodeId]
@@ -799,8 +801,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
                     completed = entry.latest.completed, dismissed = entry.dismissed)
             }
         }
-        mutable.value = state.value.copy(items = items,
-            latestIds = state.value.latestIds.filter { id -> items.none { it.id == id && (it.completed || it.dismissed) } })
+        publishProgress(items)
     }
 
     suspend fun flushProgress() {

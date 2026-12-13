@@ -652,15 +652,20 @@ class PlaybackService : MediaLibraryService() {
         player.playWhenReady = autoplay
     }
 
+    private fun articleBookmark(item: LibraryItem): ArticleBookmark? =
+        if (item.articleProgress == null) store.bookmark(item.id)
+        else item.articleBookmark?.let { ArticleBookmark(it.textVersion, it.offsetUtf16) }
+
     private fun articleResumeOffset(item: LibraryItem): Int = if (item.completed) 0 else
-        (if (item.articleProgress != null) item.articleBookmark?.let { ArticleBookmark(it.textVersion, it.offsetUtf16) }
-        else store.bookmark(item.id))?.takeIf { it.contentVersion == item.contentVersion }?.offsetUtf16 ?: 0
+        articleBookmark(item)?.takeIf { it.contentVersion == item.contentVersion }?.offsetUtf16 ?: 0
 
     private fun resumePosition(item: LibraryItem, audio: RenderedArticle?): Long {
-        val saved = if (item.completed) 0 else if (audio != null) resumeAt(audio.chunks, if (item.articleProgress != null) item.articleBookmark?.let {
-            ArticleBookmark(it.textVersion, it.offsetUtf16)
-        } else store.bookmark(item.id), item.contentVersion)
-        else if (item.episodeId != null) localPodcastPositions[item.id] ?: item.remotePositionMs else store.position(item.id)
+        val saved = when {
+            item.completed -> 0L
+            audio != null -> resumeAt(audio.chunks, articleBookmark(item), item.contentVersion)
+            item.episodeId != null -> localPodcastPositions[item.id] ?: item.remotePositionMs
+            else -> store.position(item.id)
+        }
         return resumeFrom(saved, if (audio == null) item.durationSeconds?.let { it * 1000L } else null)
     }
 
@@ -675,7 +680,8 @@ class PlaybackService : MediaLibraryService() {
         playbackRevision = library.state.value.revision
         hasPlayed = false
         progressPlaybackId = null
-        beginProgressIntent(item, resumePosition(item, audio), audio?.let { bookmarkAt(it.chunks, resumePosition(item, it), item.contentVersion)?.offsetUtf16 })
+        val resume = resumePosition(item, audio)
+        beginProgressIntent(item, resume, audio?.let { bookmarkAt(it.chunks, resume, item.contentVersion)?.offsetUtf16 })
         player.setPlaybackSpeed(store.speed(item.kind))
         store.lastItem = item.id
         store.saveContinuation(library.state.value.owner, item.id)
