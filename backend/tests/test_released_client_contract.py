@@ -5,22 +5,15 @@ released Swift client. These cases also run in the ordinary backend gate.
 Never regenerate the frozen client just to make a backend change pass.
 """
 
-import asyncio
 import hashlib
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from httpx import ASGITransport, AsyncClient
+from tests.contract_recorder import ContractRecorder
 
-from audioreader.auth.dependencies import get_current_user
 from audioreader.config import settings
-from audioreader.db import get_session
 from audioreader.llm.client import LLMError
-from audioreader.llm.openai_responses import ResponseCompleted
-from audioreader.llm.provider import get_conversation_llm_client
-from audioreader.main import create_app
 from audioreader.models import Episode, Feed, Subscription
 from audioreader.schemas import CommandRequest
 
@@ -63,22 +56,7 @@ async def test_released_client_exchanges(client, session, user, fake_llm, monkey
     )
     session.add_all([feed, episode, article, Subscription(user_id=user.id, feed=feed)])
     await session.commit()
-    exchanges: list[dict[str, object]] = []
-
-    async def exchange(name, method, path, body=None, status=200):
-        response = await client.request(method, path, **({"json": body} if body is not None else {}))
-        assert response.status_code == status, (name, response.text)
-        exchanges.append(
-            {
-                "name": name,
-                "method": method,
-                "path": path,
-                "request": body,
-                "status": status,
-                "response": response.text,
-            }
-        )
-        return response.json() if response.content else None
+    exchange = ContractRecorder(client)
 
     await exchange("me", "GET", "/me")
     await exchange("feeds", "GET", "/feeds")
@@ -119,50 +97,7 @@ async def test_released_client_exchanges(client, session, user, fake_llm, monkey
     await exchange("clearLatest", "DELETE", "/episodes", status=204)
     await exchange("unsubscribe", "DELETE", "/feeds/101", status=204)
 
-    class StreamedQuestion:
-        async def stream(self, **kwargs):
-            yield ResponseCompleted(
-                {
-                    "output": [
-                        {
-                            "type": "function_call",
-                            "name": "ask_clarification",
-                            "call_id": "question",
-                            "arguments": json.dumps(
-                                {
-                                    "action": "other",
-                                    "target_ids": [],
-                                    "question": "Which show would you like?",
-                                    "remaining_request": "Choose a show",
-                                }
-                            ),
-                        }
-                    ]
-                }
-            )
-
-    app = create_app()
-    app.dependency_overrides[get_session] = lambda: session
-    app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[get_conversation_llm_client] = StreamedQuestion
     body = {"transcript": "which show", "turns": []}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as streaming:
-        response = await streaming.post("/command/stream", json=body)
-    assert response.status_code == 200
-    envelopes = [json.loads(line) for line in response.text.splitlines() if line]
-    results = [item["response"] for item in envelopes if item["type"] == "result"]
-    assert len(results) == 1 and results[0]["expects_reply"] is True
-    assert not results[0].get("actions")
-    exchanges.append(
-        {
-            "name": "stream",
-            "method": "POST",
-            "path": "/command/stream",
-            "request": body,
-            "status": 200,
-            "response": response.text,
-        }
-    )
-
-    if output := os.environ.get("MAGPIE_CONTRACT_OUTPUT"):
-        await asyncio.to_thread(Path(output).write_text, json.dumps(exchanges, indent=2) + "\n")
+    result = await exchange.streamed_question(session, user, body)
+    assert not result.get("actions")
+    await exchange.export("MAGPIE_CONTRACT_OUTPUT")
