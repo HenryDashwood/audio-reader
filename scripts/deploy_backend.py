@@ -20,7 +20,8 @@ CONFIG = json.loads((ROOT / "deploy/railway.json").read_text())
 RAILWAY_API = "https://backboard.railway.com/graphql/v2"
 REQUIRED_CI_JOBS = {
     "Backend checks",
-    "Released iOS client compatibility",
+    "iOS client compatibility (released + current)",
+    "Android client contract replay",
     "Deploy backend to staging",
 }
 # CI skips these when the commit leaves their platform untouched; they must

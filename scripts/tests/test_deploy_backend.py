@@ -147,7 +147,9 @@ def test_unmerged_commit_is_rejected(monkeypatch):
         ({"iOS tests": None}, False),
         ({"iOS tests": "failure"}, False),
         ({"Backend checks": "skipped"}, False),
-        ({"Released iOS client compatibility": None}, False),
+        ({"iOS client compatibility (released + current)": None}, False),
+        ({"Android client contract replay": None}, False),
+        ({"Android client contract replay": "skipped"}, False),
         ({"Deploy backend to staging": None}, False),
     ],
 )
@@ -160,7 +162,9 @@ def test_main_ci_requires_all_release_gates(monkeypatch, conclusions, accepted):
         "status": "completed",
         "conclusion": "success",
     }
-    names = module.REQUIRED_CI_JOBS | module.PATH_FILTERED_CI_JOBS
+    # Use the workflow's actual display names so a rename cannot silently break promotion.
+    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+    names = {line.removeprefix("    name: ") for line in workflow.splitlines() if line.startswith("    name: ")}
     # None means the job is absent from the run.
     jobs = [
         {"name": name, "conclusion": conclusions.get(name, "success")}
