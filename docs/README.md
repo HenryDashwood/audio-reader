@@ -10,6 +10,7 @@ implementation notes.
 - [Repository setup and iOS development](../README.md)
 - [Android development and feature guide](../android/README.md)
 - [Android device acceptance](android-acceptance.md)
+- [Feature map and verification matrix](feature-map.md)
 - [Manual iOS test plan](test-plan.md)
 - [Backend staging, promotion and rollback](backend-releases.md)
 - [Mobile releases](mobile-releases.md), with the

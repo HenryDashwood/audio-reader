@@ -15,7 +15,7 @@ bundle_id="com.henrydashwood.hearful"
 device_api_url="${IOS_DEVICE_API_URL:-https://audio-reader-staging.up.railway.app}"
 
 usage() {
-  echo "Usage: $0 {doctor|build|index|test|test-compatibility|test-latest|device|device-local}"
+  echo "Usage: $0 {doctor|build|index|test|test-compatibility|test-latest|screenshot|logs|device|device-local}"
   echo
   echo "Overrides: IOS_SIMULATOR_ID, IOS_SIMULATOR_NAME, IOS_MINIMUM_OS, IOS_DERIVED_DATA_PATH"
   echo "           IOS_INDEX_DERIVED_DATA_PATH, TEST (suite or suite/test identifier)"
@@ -23,6 +23,7 @@ usage() {
   echo "           IOS_TEST_INSTALL_TIMEOUT (seconds pending in Magpie install before recovery; default 180)"
   echo "           IOS_TEST_DIAGNOSTICS=on-failure (opt into slow system diagnostics)"
   echo "           IOS_COMPILATION_CACHE=1 (enable Xcode compilation caching)"
+  echo "           IOS_LOG_WINDOW (duration for 'logs', default 5m)"
   echo "           IOS_DEVICE_ID, IOS_DEVICE_API_URL, IOS_DEVICE_DERIVED_DATA_PATH, IOS_DEVICE_DRY_RUN"
 }
 
@@ -76,12 +77,14 @@ if [[ "$action" == "device-local" ]]; then
   action="device"
 fi
 
-if [[ "$action" != "doctor" && "$action" != "build" && "$action" != "index" && "$action" != "test" && "$action" != "device" ]]; then
+if [[ "$action" != "doctor" && "$action" != "build" && "$action" != "index" && "$action" != "test" && "$action" != "screenshot" && "$action" != "logs" && "$action" != "device" ]]; then
   usage >&2
   exit 2
 fi
 
-require xcodebuild
+if [[ "$action" != "screenshot" && "$action" != "logs" ]]; then
+  require xcodebuild
+fi
 require xcrun
 require jq
 if [[ "$action" == "index" ]]; then
@@ -377,6 +380,45 @@ if [[ "$action" == "device" ]]; then
     --terminate-existing \
     --environment-variables "$launch_environment" \
     "$bundle_id"
+  exit 0
+fi
+
+choose_booted_simulator() {
+  if [[ -n "$simulator_id" ]]; then
+    return
+  fi
+  local booted_json count
+  booted_json="$(xcrun simctl list devices booted -j)"
+  count="$(jq '[.devices | to_entries[] | .value[] | select(.state == "Booted")] | length' <<<"$booted_json")"
+  if [[ "$count" -eq 0 ]]; then
+    echo "error: no booted iOS simulator found; boot one or set IOS_SIMULATOR_ID" >&2
+    exit 1
+  fi
+  if [[ "$count" -gt 1 ]]; then
+    echo "error: multiple booted iOS simulators found; set IOS_SIMULATOR_ID:" >&2
+    jq -r '.devices | to_entries[] | .value[] | select(.state == "Booted") | "  \(.name) (\(.udid))"' <<<"$booted_json" >&2
+    exit 1
+  fi
+  simulator_id="$(jq -r '.devices | to_entries[] | .value[] | select(.state == "Booted") | .udid' <<<"$booted_json")"
+}
+
+if [[ "$action" == "screenshot" || "$action" == "logs" ]]; then
+  choose_booted_simulator
+  artifacts_dir="${IOS_ARTIFACTS_DIR:-$repo_root/build/ios-artifacts}"
+  mkdir -p "$artifacts_dir"
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  if [[ "$action" == "screenshot" ]]; then
+    output="$artifacts_dir/screenshot-$simulator_id-$stamp-$$.png"
+    xcrun simctl io "$simulator_id" screenshot "$output" >/dev/null
+    echo "$output"
+  else
+    log_window="${IOS_LOG_WINDOW:-5m}"
+    output="$artifacts_dir/simlog-$simulator_id-$stamp-$$.txt"
+    xcrun simctl spawn "$simulator_id" log show --last "$log_window" --style compact \
+      --predicate 'process == "Magpie" OR subsystem BEGINSWITH "com.henrydashwood.hearful"' \
+      > "$output"
+    echo "$output"
+  fi
   exit 0
 fi
 

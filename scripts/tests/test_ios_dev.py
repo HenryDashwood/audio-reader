@@ -516,3 +516,113 @@ fi
         assert result.returncode == 0, result.stderr
         assert f"({expected_id})" in result.stdout
         assert "Dry run only" in result.stdout
+
+
+def test_screenshot_and_logs_capture_into_ios_artifacts(tmp_path: Path) -> None:
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    artifacts = tmp_path / "artifacts"
+    booted = json.dumps(
+        {
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                    {"name": "iPhone 17", "udid": "SIM-BOOTED-1", "state": "Booted"},
+                ]
+            }
+        }
+    )
+    _executable(
+        tools / "xcrun",
+        f"""if [[ "$1 $2 $3 $4" == "simctl list devices booted" ]]; then
+  printf '%s\\n' '{booted}'
+elif [[ "$1 $2" == "simctl io" && "$4" == "screenshot" ]]; then
+  printf 'fake-png-%s' "$3" > "$5"
+elif [[ "$1 $2" == "simctl spawn" && "$4" == "log" ]]; then
+  printf 'simlog for %s window=%s\\n' "$3" "$7"
+else
+  echo "unexpected xcrun call: $*" >&2
+  exit 99
+fi
+""",
+    )
+    repo = Path(__file__).resolve().parents[2]
+    env = os.environ | {
+        "PATH": f"{tools}:/usr/bin:/bin",
+        "IOS_ARTIFACTS_DIR": str(artifacts),
+        "IOS_SIMULATOR_ID": "",
+        "IOS_LOG_WINDOW": "10m",
+    }
+
+    shot = subprocess.run(
+        [repo / "scripts" / "ios-dev.sh", "screenshot"],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert shot.returncode == 0, shot.stderr
+    shot_path = Path(shot.stdout.strip())
+    assert shot_path.parent == artifacts
+    assert shot_path.read_text() == "fake-png-SIM-BOOTED-1"
+
+    logs = subprocess.run(
+        [repo / "scripts" / "ios-dev.sh", "logs"],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert logs.returncode == 0, logs.stderr
+    log_path = Path(logs.stdout.strip())
+    assert log_path.parent == artifacts
+    assert "simlog for SIM-BOOTED-1 window=10m" in log_path.read_text()
+
+
+def test_screenshot_refuses_when_no_or_multiple_simulators_booted(tmp_path: Path) -> None:
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    _executable(
+        tools / "xcrun",
+        """if [[ "$1 $2 $3 $4" == "simctl list devices booted" ]]; then
+  cat "$FAKE_BOOTED"
+else
+  exit 99
+fi
+""",
+    )
+    repo = Path(__file__).resolve().parents[2]
+
+    none_file = tmp_path / "none.json"
+    none_file.write_text(json.dumps({"devices": {}}))
+    result_none = subprocess.run(
+        [repo / "scripts" / "ios-dev.sh", "screenshot"],
+        env=os.environ | {"PATH": f"{tools}:/usr/bin:/bin", "FAKE_BOOTED": str(none_file), "IOS_SIMULATOR_ID": ""},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result_none.returncode == 1
+    assert "no booted iOS simulator" in result_none.stderr
+
+    two_file = tmp_path / "two.json"
+    two_file.write_text(
+        json.dumps(
+            {
+                "devices": {
+                    "rt": [
+                        {"name": "iPhone 17", "udid": "SIM-1", "state": "Booted"},
+                        {"name": "iPhone 17 Pro", "udid": "SIM-2", "state": "Booted"},
+                    ]
+                }
+            }
+        )
+    )
+    result_two = subprocess.run(
+        [repo / "scripts" / "ios-dev.sh", "screenshot"],
+        env=os.environ | {"PATH": f"{tools}:/usr/bin:/bin", "FAKE_BOOTED": str(two_file), "IOS_SIMULATOR_ID": ""},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result_two.returncode == 1
+    assert "multiple booted iOS simulators" in result_two.stderr
