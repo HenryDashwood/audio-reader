@@ -2,7 +2,7 @@
 
 Research brief · 15 September 2026. This explores future voice development;
 it does not describe the installed natural voice. For the current Kokoro
-implementation, see [Android natural voice](../android/README.md#natural-voice)
+implementation, see [Android natural voice](../android/implementation.md#natural-voice)
 and the shared [phonemizer](../native/g2p/README.md).
 
 ## Conclusion

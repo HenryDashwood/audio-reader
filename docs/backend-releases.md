@@ -32,8 +32,8 @@ vendor keys if separate budgets become useful. No production database dump is us
 
 ## Release a backend change
 
-1. Open a PR. CI runs backend checks, current iOS tests, and the frozen released
-   client's compatibility tests. Each job runs only when its inputs changed (see
+1. Open a PR. CI runs backend checks, iOS tests and compatibility replays for
+   frozen Swift, current Swift and current Android clients. Each job runs only when its inputs changed (see
    the `changes` job in `ci.yml`); iOS tests are skipped when `ios/` is untouched.
 2. Merge to `main`. When the push changes `backend/` or `deploy/`, and those
    checks pass (iOS may be skipped), the CI staging job deploys that
@@ -49,7 +49,7 @@ vendor keys if separate budgets become useful. No production database dump is us
    new candidate or restage the desired commit before promotion.
 5. The workflow checks the deployment's project, service, environment and full
    commit SHA, verifies that it belongs to `main` and its latest main CI run
-   succeeded with backend checks, released-client compatibility and staging
+   succeeded with backend checks, both compatibility jobs and staging
    deployment, and that iOS tests passed or were skipped as unaffected, then deploys precisely that SHA to production. It never substitutes
    the latest branch head. Wait for the production job to finish successfully.
 6. Submit/release the app when ready. Old app behaviour remains supported while
@@ -114,7 +114,9 @@ position, dismissal/restoration, play/speed commands, streamed question envelope
 address/listing, consent, clearing Latest and unsubscribing.
 
 The ordinary backend gate includes the server half and source checksum validation.
-The macOS compatibility CI job includes the actual released Swift client. Device/UI
+The macOS job also replays current exchanges through today's Swift client.
+`make backend-compatibility-android` replays those exchanges on the JVM.
+Run `make backend-compatibility-all` locally to cover all three clients. Device/UI
 integration, Apple's live sign-in/revocation services, streaming transport timing and
 external newsletter delivery still need their own tests; this is not a substitute
 for testing the released app on a phone.
