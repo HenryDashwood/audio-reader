@@ -58,7 +58,7 @@ android {
         // Release CI passes the commit count and the android-v* tag, as TestFlight does for iOS;
         // these literals are the fallback for local builds.
         versionCode = providers.gradleProperty("MAGPIE_VERSION_CODE").orNull?.toInt() ?: 5
-        versionName = providers.gradleProperty("MAGPIE_VERSION_NAME").orNull ?: "1.0.10"
+        versionName = providers.gradleProperty("MAGPIE_VERSION_NAME").orNull ?: "1.0.11"
         testInstrumentationRunner = "com.henrydashwood.magpie.MagpieTestRunner"
     }
     signingConfigs {
@@ -98,6 +98,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        // Version-bump advisories depend on external releases rather than code defects.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
     }
     buildFeatures {
         compose = true
@@ -186,4 +192,7 @@ val phonemizerLibrary = tasks.register<PhonemizerLibraryTask>("phonemizerLibrary
 androidComponents.onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(captureAssets, CaptureAssetsTask::outputDirectory)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(phonemizerLibrary, PhonemizerLibraryTask::outputDirectory)
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
+    compilerOptions.allWarningsAsErrors.set(true)
 }

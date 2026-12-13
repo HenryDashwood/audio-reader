@@ -70,7 +70,8 @@ object MagpieShortcuts {
             if (action == ShortcutAction.RunRequest && (owner == null || handoff?.matches(Regex("[a-zA-Z0-9-]{1,64}")) != true)) return@runCatching null
             val supplied = intent.getStringExtra(MICROPHONE)
             val expected = if (action == ShortcutAction.Ask && supplied?.length == 64) microphoneProof(context, create = false) else null
-            val listen = expected != null && MessageDigest.isEqual(expected.toByteArray(), supplied!!.toByteArray())
+            val listen = expected != null && supplied != null &&
+                MessageDigest.isEqual(expected.toByteArray(), supplied.toByteArray())
             ShortcutRequest(action, owner, item, feed, listenOnOpen = listen, handoffId = handoff)
         }.getOrNull()
         // A recreation or task relaunch must never repeat an already-delivered Play.

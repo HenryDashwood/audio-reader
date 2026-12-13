@@ -23,12 +23,10 @@ PYTHON_PROD_FILES = (
     *sorted((ROOT / "scripts").glob("*.py")),
 )
 
-# Technical identifier strings that intentionally keep the Hearful prefix.
-HEARFUL_UI_STRING_ALLOWLIST = frozenset(
-    {
-        "HearfulArticleReadingMarker",
-    }
-)
+# User-facing product brand mistakes use the standalone word "Hearful" rather
+# than technical camelCase/kebab-case/reverse-DNS identifiers (e.g.
+# HearfulArticleReadingMarker, com.henrydashwood.hearful.*, hearful-page).
+_HEARFUL_BRAND_WORD = re.compile(r"(?<![A-Za-z0-9_.-])Hearful(?![A-Za-z0-9_.-])")
 
 _PYTHON_SUPPRESSION = re.compile(
     r"#\s*(?:noqa(?::\s*[A-Z0-9,\s]+)?|ty:\s*ignore(?:\[[^\]]+\])?|type:\s*ignore(?:\[[^\]]+\])?)(?P<tail>.*)$"
@@ -148,17 +146,35 @@ def test_kotlin_suppressions_include_rationale() -> None:
     )
 
 
+def test_kotlin_main_forbids_force_non_null_operator() -> None:
+    """Production Android Kotlin must handle nullability safely instead of using `!!`."""
+    violations: list[str] = []
+    for path in sorted(ANDROID_MAIN.rglob("*.kt")):
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            code = _STRING_LITERAL.sub('""', line.split("//", 1)[0])
+            if "!!" in code:
+                violations.append(f"{_rel(path)}:{line_no}: {line.strip()}")
+    assert not violations, "Remove `!!` force-unwraps from Android main sources:\n" + "\n".join(violations)
+
+
 def test_ui_copy_does_not_leak_internal_hearful_name() -> None:
-    """AGENTS.md: user-facing copy must say Magpie, never the internal Hearful name."""
-    ui_files = (
+    """AGENTS.md: user-facing copy and spoken strings must say Magpie, never Hearful."""
+    copy_files = (
         *sorted((ROOT / "ios/Hearful/Views").rglob("*.swift")),
+        *sorted((ROOT / "ios/Hearful/Voice").rglob("*.swift")),
         *sorted(ANDROID_UI.rglob("*.kt")),
+        *sorted((ANDROID_MAIN / "voice").rglob("*.kt")),
+        *sorted((ROOT / "backend/src/audioreader/commands").rglob("*.py")),
     )
     violations: list[str] = []
-    for path in ui_files:
+    for path in copy_files:
         for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             code = line.split("//", 1)[0]
+            if path.suffix == ".py":
+                code = code.split("#", 1)[0]
             for literal in _STRING_LITERAL.findall(code):
-                if "hearful" in literal.lower() and literal not in HEARFUL_UI_STRING_ALLOWLIST:
+                if _HEARFUL_BRAND_WORD.search(literal):
                     violations.append(f"{_rel(path)}:{line_no}: {literal!r}")
-    assert not violations, "User-facing UI strings must use Magpie instead of Hearful:\n" + "\n".join(violations)
+    assert not violations, "User-facing copy and spoken strings must use Magpie instead of Hearful:\n" + "\n".join(
+        violations
+    )

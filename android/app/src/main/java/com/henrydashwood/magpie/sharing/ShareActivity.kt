@@ -85,8 +85,9 @@ class ShareActivity : ComponentActivity() {
 fun ShareScreen(model: ShareModel, close: () -> Unit, openMagpie: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val library by model.library.collectAsStateWithLifecycle()
-    if (state.browser && state.article != null) {
-        CaptureBrowser(state.article!!.url, model::closeBrowser, model::captured)
+    val browserArticle = state.article
+    if (state.browser && browserArticle != null) {
+        CaptureBrowser(browserArticle.url, model::closeBrowser, model::captured)
         return
     }
     BackHandler(enabled = state.busy) { /* Keep the durable-write acknowledgement visible. */ }

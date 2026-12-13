@@ -1,1 +1,1 @@
-Fixes a problem that could make Magpie close immediately when opening the app.
+Latest and Saved now load independently, so you can start browsing as soon as either list is ready. When you switch devices, Magpie checks where you left off without downloading unchanged article text again.

@@ -77,9 +77,11 @@ fun SubscriptionImportDialog(model: MagpieModel, onFollowing: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("subscription-import"),
                 contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.busy || reading) item { LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Updating import" }) }
-                if (state.error != null) item {
-                    Text(state.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    TextButton(onClick = controller::refresh, enabled = !state.busy) { Text("Check import status") }
+                state.error?.let { importError ->
+                    item {
+                        Text(importError, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        TextButton(onClick = controller::refresh, enabled = !state.busy) { Text("Check import status") }
+                    }
                 }
                 when {
                     job == null -> {
@@ -119,7 +121,7 @@ fun SubscriptionImportDialog(model: MagpieModel, onFollowing: () -> Unit) {
                             LinearProgressIndicator(progress = { job.finished.toFloat() / job.total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth()) }
                         item { Text("You can leave this screen. Magpie will keep importing.") }
                         job.items.firstOrNull { it.status == "processing" }?.let { row -> item { Text(row.title) } }
-                        job.items.firstOrNull { it.status == "pending" && it.message != null }?.let { row -> item { Text(row.message!!) } }
+                        job.items.firstOrNull { it.status == "pending" && it.message != null }?.message?.let { notice -> item { Text(notice) } }
                         item { Button(onClick = { controller.close(); onFollowing() }) { Text("Go to Following") } }
                         item { TextButton(onClick = controller::stop, enabled = !state.busy) { Text("Stop import") } }
                     }

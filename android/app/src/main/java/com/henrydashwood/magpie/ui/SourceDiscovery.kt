@@ -72,9 +72,10 @@ fun SourceDiscoveryDialog(model: MagpieModel, openItem: (LibraryItem) -> Unit, o
                 }
                 if (state.loading || state.following) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Loading sources" })
                 LazyColumn(Modifier.fillMaxSize().testTag("source-discovery-list"), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    if (state.error != null && state.consentPrompt == null) item {
+                    val discoveryError = state.error
+                    if (discoveryError != null && state.consentPrompt == null) item {
                         Column(Modifier.padding(16.dp)) {
-                            Text(state.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            Text(discoveryError, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                             if (!state.following) TextButton(onClick = controller::retry, enabled = !state.loading) { Text("Try again") }
                             val offer = state.signupOffer
                             if (offer != null && state.selected == null && !state.loading && !state.following)
@@ -82,9 +83,9 @@ fun SourceDiscoveryDialog(model: MagpieModel, openItem: (LibraryItem) -> Unit, o
                         }
                     }
                     val preview = state.preview
+                    val signup = state.signup
                     when {
-                        state.signup != null -> item {
-                            val signup = state.signup!!
+                        signup != null -> item {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(signup.resultTitle,
                                     style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })

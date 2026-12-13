@@ -288,7 +288,9 @@ class PlaybackService : MediaLibraryService() {
                         progressAction in setOf("drain", "confirm", "file", "restore")) {
                         val finished = SettableFuture.create<SessionResult>()
                         val version = library.state.value.revision
-                        val request = args.getString("request_id") ?: args.getString("token")!!
+                        val request = checkNotNull(args.getString("request_id") ?: args.getString("token")) {
+                            "Progress voice command is missing request_id and token"
+                        }
                         val ids = if (progressAction == "drain") library.state.value.items
                             .filter { request in uncertainProgress[it.id].orEmpty() }.mapNotNull { it.episodeId }.toSet()
                         else library.state.value.items.filter { it.id == args.getString("id") }.mapNotNull { it.episodeId }.toSet()
@@ -817,9 +819,9 @@ class PlaybackService : MediaLibraryService() {
             if (player.isPlaying) wait = msUntilNextWord(ranges, chunk, at, speed, READING_POSITION_POLL_MS)
             readingRangeAt(listOf(chunk), ranges, at)
         } else null
-        PlaybackStatus.mutableReadingPosition.value = range?.let {
-            ArticleReadingPosition(item!!.id, item.contentVersion, it.startUtf16, it.endUtf16)
-        }
+        PlaybackStatus.mutableReadingPosition.value = if (item != null && range != null) {
+            ArticleReadingPosition(item.id, item.contentVersion, range.startUtf16, range.endUtf16)
+        } else null
         return wait
     }
 

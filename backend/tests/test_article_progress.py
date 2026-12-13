@@ -164,9 +164,12 @@ async def test_private_text_and_bookmarks_stay_account_scoped(client, session, u
     async with make_client(other) as outsider:
         theirs = await current(outsider, article)
         assert theirs["bookmark"] is None and theirs["revision"] != initial["revision"]
+        playback_url = f"/episodes/{article.id}/article-progress"
+        assert (await outsider.get(playback_url)).json()["progress"] == theirs
         assert (await send(outsider, article, body(initial))).status_code == 409
         article.feed.owner_user_id = user.id
         await session.commit()
+        assert (await outsider.get(playback_url)).status_code == 404
         assert (await send(outsider, article, body(theirs))).status_code == 404
 
 

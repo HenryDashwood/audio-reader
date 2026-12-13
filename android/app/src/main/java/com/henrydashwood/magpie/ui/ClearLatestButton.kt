@@ -30,6 +30,8 @@ fun ClearLatestButton(model: MagpieModel) {
             }
         }) { Text("Clear Latest", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = ::dismissConfirmation) { Text("Cancel") } })
-    if (error != null) AlertDialog(onDismissRequest = model::dismissClearLatestError, title = { Text("Could not clear Latest") },
-        text = { Text(error!!) }, confirmButton = { TextButton(onClick = model::dismissClearLatestError) { Text("OK") } })
+    error?.let { clearError ->
+        AlertDialog(onDismissRequest = model::dismissClearLatestError, title = { Text("Could not clear Latest") },
+            text = { Text(clearError) }, confirmButton = { TextButton(onClick = model::dismissClearLatestError) { Text("OK") } })
+    }
 }

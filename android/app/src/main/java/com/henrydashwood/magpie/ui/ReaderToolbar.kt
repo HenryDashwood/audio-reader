@@ -49,8 +49,10 @@ fun ReaderToolbarActions(item: LibraryItem, playing: Boolean, searching: Boolean
         Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, if (searching) "Close search" else "Find in this page")
     }
     AskMagpieButton(onAsk)
-    if (message != null) AlertDialog(onDismissRequest = { message = null }, title = { Text("Could not open") },
-        text = { Text(message!!) }, confirmButton = { TextButton(onClick = { message = null }) { Text("Close") } })
+    message?.let { alertMessage ->
+        AlertDialog(onDismissRequest = { message = null }, title = { Text("Could not open") },
+            text = { Text(alertMessage) }, confirmButton = { TextButton(onClick = { message = null }) { Text("Close") } })
+    }
 }
 
 @Composable
@@ -102,8 +104,10 @@ private fun ReaderShareAction(item: LibraryItem, original: Uri?, exportPDF: (sus
             if (canExport) DropdownMenuItem(text = { Text("Export as PDF") }, enabled = ready, onClick = { menu = false; pdf() })
         }
     }
-    if (failure != null) AlertDialog(onDismissRequest = { failure = null },
-        title = { Text("Could not export PDF") }, text = { Text(failure!!) },
-        confirmButton = { TextButton(onClick = { failure = null; pdf() }) { Text("Try again") } },
-        dismissButton = { TextButton(onClick = { failure = null }) { Text("Cancel") } })
+    failure?.let { exportError ->
+        AlertDialog(onDismissRequest = { failure = null },
+            title = { Text("Could not export PDF") }, text = { Text(exportError) },
+            confirmButton = { TextButton(onClick = { failure = null; pdf() }) { Text("Try again") } },
+            dismissButton = { TextButton(onClick = { failure = null }) { Text("Cancel") } })
+    }
 }

@@ -5,6 +5,6 @@
   players, Magpie allows that. Its own account, library and voice requests stay HTTPS-only: the
   API clients refuse any non-https origin in code, and the capture WebView blocks mixed content.
 -->
-<network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
 </network-security-config>

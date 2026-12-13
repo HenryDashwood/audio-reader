@@ -224,14 +224,15 @@ fun CaptureBrowser(initialUrl: String, close: () -> Unit, captured: (SharedArtic
                     else Button(enabled = popup == null && !loading && !extracting && script != null && error == null && captureWebUrl(address), onClick = {
                         val view = webView ?: return@Button
                         val url = view.url ?: return@Button
+                        val extractionScript = script ?: return@Button
                         val version = generation
                         extracting = true
-                        extract(view, script!!) { response ->
+                        extract(view, extractionScript) { response ->
                             if (!disposed && version == generation && view.url == url) {
                                 extracting = false
                                 try {
                                     val article = decodeCapture(response, url)
-                                    require(article.captureIssue == null) { article.captureIssue!!.message }
+                                    article.captureIssue?.let { issue -> throw IllegalArgumentException(issue.message) }
                                     require(article.html != null) {
                                         "Magpie could not capture the article text. Make sure the full article has loaded and you are signed in, then try again."
                                     }

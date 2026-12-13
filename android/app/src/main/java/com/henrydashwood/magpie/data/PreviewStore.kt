@@ -36,10 +36,10 @@ class PreviewStore(context: Context) {
         check(edit.commit()) { "The change could not be saved on this device. Please try again." }
     }
     var saved: Set<String>
-        get() = preferences.getStringSet("saved", setOf("walking"))!!.toSet()
+        get() = preferences.getStringSet("saved", setOf("walking")).orEmpty().toSet()
         set(value) { preferences.edit { putStringSet("saved", value) } }
     var finished: Set<String>
-        get() = preferences.getStringSet("finished", emptySet())!!.toSet()
+        get() = preferences.getStringSet("finished", emptySet()).orEmpty().toSet()
         set(value) { preferences.edit { putStringSet("finished", value) } }
     // Fall back to the original shared speed so existing preview installs retain their preference.
     fun speed(kind: ContentKind): Float = preferences.getFloat("speed:${kind.name}", preferences.getFloat("speed", 1f)).takeIf { it.isFinite() }?.coerceIn(0.5f, 3f) ?: 1f

@@ -707,7 +707,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
         requireItem(item)
         if (!usesGuardedProgress(item)) return
         val progress = checkNotNull(item.articleProgress)
-        articleQueue!!.start(checkNotNull(state.value.owner), checkNotNull(item.episodeId), playbackId, progress.revision,
+        checkNotNull(articleQueue).start(checkNotNull(state.value.owner), checkNotNull(item.episodeId), playbackId, progress.revision,
             ArticleProgressSample(progress.textVersion, progress.contentId, offset), item.dismissed) { version == revision }
     }
     suspend fun recordArticleProgress(item: LibraryItem, playbackId: String, offset: Int, completed: Boolean): Boolean {
@@ -725,7 +725,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
         val version = revision
         requireItem(item)
         if (!usesGuardedProgress(item)) return
-        progressQueue!!.start(checkNotNull(state.value.owner), checkNotNull(item.episodeId), playbackId,
+        checkNotNull(progressQueue).start(checkNotNull(state.value.owner), checkNotNull(item.episodeId), playbackId,
             checkNotNull(item.progressRevision), ProgressSample(seconds), item.dismissed) { version == revision }
     }
     suspend fun recordPodcastProgress(item: LibraryItem, playbackId: String, seconds: Double, completed: Boolean): Boolean {

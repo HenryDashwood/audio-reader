@@ -177,7 +177,7 @@ fun SettingsScreen(model: MagpieModel, onShortcuts: () -> Unit = {}, onDownloads
             items(voices.voices, key = { it.id }) { voice ->
                 VoiceChoice(voice.label, voice.quality, preferences.voiceId == voice.id) { model.selectVoice(voice.id); model.previewVoice(); showingVoices = false }
             }
-            if (voices.error != null) item { SettingsFootnote(voices.error!!, error = true) }
+            voices.error?.let { voiceError -> item { SettingsFootnote(voiceError, error = true) } }
         }
     }
 }

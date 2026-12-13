@@ -3,6 +3,12 @@
 User-facing iOS release notes. Version selection, note preparation, and
 publishing follow the [mobile release guide](mobile-releases.md#ios).
 
+## 1.6.10
+
+Saved articles open faster, especially in larger libraries. When you switch
+devices, Magpie checks where you left off and reuses the article on your
+device when the text still matches.
+
 ## 1.6.9
 
 Dismiss several items from Latest in quick succession and Magpie will sync

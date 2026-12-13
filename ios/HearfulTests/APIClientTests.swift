@@ -32,6 +32,24 @@ private func makeClient(_ transport: DataTransport) -> HearfulAPI {
     HearfulAPI(baseURL: URL(string: "http://test.local")!, transport: transport)
 }
 
+@Suite("Cached article playback")
+struct ArticlePlaybackEndpointTests {
+    @Test(arguments: [404, 405, 422])
+    func unsupportedOrUnpreparedArticlesUseTheTextEndpoint(status: Int) async throws {
+        let transport = FakeTransport(status: status, json: "{}")
+        let playback = try await makeClient(transport).articlePlayback(id: 42)
+        #expect(playback == nil)
+        #expect(transport.lastRequest?.httpMethod == "GET")
+        #expect(transport.lastRequest?.url?.path == "/episodes/42/article-progress")
+    }
+
+    @Test func serviceFailureIsNotAnUnsupportedEndpoint() async {
+        await #expect(throws: APIError.self) {
+            try await makeClient(FakeTransport(status: 503, json: "{}")).articlePlayback(id: 42)
+        }
+    }
+}
+
 @Suite("Saved article replacement endpoint")
 struct SavedReplacementEndpointTests {
     private actor ShareTransport: DataTransport {

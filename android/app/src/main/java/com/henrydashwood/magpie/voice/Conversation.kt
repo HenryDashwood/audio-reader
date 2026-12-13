@@ -167,9 +167,10 @@ class Conversation(private val store: ConversationStore? = null,
         country: String? = null, recover: Boolean = false, selectedOptionId: String? = null): VoiceRequest {
         forgetIfStale()
         require(transcript.isNotBlank() && transcript.length <= 2_000)
-        if (recover && pending != null) {
-            if (wasRestored(pending!!.requestId)) selectRecovery(pending!!.requestId)
-            userSaid(transcript.trim()); return pending!!
+        val activePending = pending
+        if (recover && activePending != null) {
+            if (wasRestored(activePending.requestId)) selectRecovery(activePending.requestId)
+            userSaid(transcript.trim()); return activePending
         }
         check(recoveries.size < 100) { "Check your unfinished requests before starting another library request." }
         val request = VoiceRequest(transcript.trim(), viewedEpisodeId = viewedEpisodeId,

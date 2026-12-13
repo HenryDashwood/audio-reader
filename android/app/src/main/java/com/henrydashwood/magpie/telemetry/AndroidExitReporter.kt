@@ -54,7 +54,8 @@ class FileExitMarkerStore(private val file: File) : ExitMarkerStore {
         ExitMarker(root.getString("nonce"), root.getString("owner"), root.getString("credential"), root.getString("app"), root.getString("os"), root.getLong("started"))
     }
     override suspend fun write(marker: ExitMarker): Unit = withContext(Dispatchers.IO) {
-        check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
+        val parent = checkNotNull(file.parentFile) { "Exit marker file must have a parent directory" }
+        check(parent.isDirectory || parent.mkdirs())
         val atomic = AtomicFile(file)
         val output = atomic.startWrite()
         try {

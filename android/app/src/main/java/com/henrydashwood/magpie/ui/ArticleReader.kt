@@ -139,8 +139,10 @@ private fun ArticleReaderContent(item: LibraryItem, query: String, position: Art
             },
         )
     }
-    if (error != null) AlertDialog(onDismissRequest = { error = null }, title = { Text("Could not open") },
-        text = { Text(error!!) }, confirmButton = { TextButton(onClick = { error = null }) { Text("Close") } })
+    error?.let { alertMessage ->
+        AlertDialog(onDismissRequest = { error = null }, title = { Text("Could not open") },
+            text = { Text(alertMessage) }, confirmButton = { TextButton(onClick = { error = null }) { Text("Close") } })
+    }
     heldLink?.let { link ->
         ReaderLinkMenu(link, onDismiss = { heldLink = null },
             onSave = { heldLink = null; saveLink?.invoke(link.uri.toString()) },

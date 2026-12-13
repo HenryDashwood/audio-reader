@@ -2,6 +2,7 @@ package com.henrydashwood.magpie.sharing
 
 import android.content.Context
 import android.webkit.CookieManager
+import androidx.core.content.edit
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -28,10 +29,10 @@ import java.net.URI
 class WebsiteSignInStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("magpie_website_sign_ins", Context.MODE_PRIVATE)
     fun sites(): List<String> = preferences.getStringSet(KEY, emptySet()).orEmpty().sorted()
-    fun remember(url: String) { preferences.edit().putStringSet(KEY, sites().toSet() + websiteHome(url)).apply() }
+    fun remember(url: String) { preferences.edit { putStringSet(KEY, sites().toSet() + websiteHome(url)) } }
     /** Signs out of every website in Magpie's browser, including any not listed. */
     fun signOutAll(done: () -> Unit) {
-        preferences.edit().remove(KEY).apply()
+        preferences.edit { remove(KEY) }
         CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush(); done() }
         android.webkit.WebStorage.getInstance().deleteAllData()
     }
