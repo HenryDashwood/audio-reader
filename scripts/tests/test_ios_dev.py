@@ -485,7 +485,7 @@ def test_phone_selection_ignores_unavailable_pairings(
     _executable(tools / "xcodebuild", "exit 99\n")
     _executable(
         tools / "xcrun",
-        '''if [[ "$1 $2 $3" == "devicectl list devices" ]]; then
+        """if [[ "$1 $2 $3" == "devicectl list devices" ]]; then
   cat "$PHONE_INVENTORY"
 elif [[ "$1 $2 $3 $4" == "devicectl device info details" ]]; then
   jq --arg id "$6" '{result: (.result.devices[] | select(.identifier == $id)
@@ -493,7 +493,7 @@ elif [[ "$1 $2 $3 $4" == "devicectl device info details" ]]; then
 else
   exit 99
 fi
-''',
+""",
     )
     repo = Path(__file__).resolve().parents[2]
     result = subprocess.run(

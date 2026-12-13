@@ -599,7 +599,8 @@ def ensure_version(
 
 def upload_screenshot(client: Client, screenshot_set: str, path: Path) -> str:
     contents = path.read_bytes()
-    checksum = hashlib.md5(contents).hexdigest()  # noqa: S324 - Apple's upload protocol requires MD5.
+    # Apple's upload protocol requires MD5 checksums for screenshot reservations.
+    checksum = hashlib.md5(contents, usedforsecurity=False).hexdigest()
     reservation = client.post(
         "/appScreenshots",
         {
@@ -630,7 +631,8 @@ def upload_screenshot(client: Client, screenshot_set: str, path: Path) -> str:
 
 
 def local_screenshot_signature(paths: tuple[Path, ...]) -> list[tuple[str, str]]:
-    return [(path.name, hashlib.md5(path.read_bytes()).hexdigest()) for path in paths]  # noqa: S324
+    # Apple's upload protocol compares screenshot reservations by MD5.
+    return [(path.name, hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()) for path in paths]
 
 
 def find_build(client: Client, app: str, version: str, build_number: str) -> dict:

@@ -61,11 +61,11 @@ fun SourceDiscoveryDialog(model: MagpieModel, openItem: (LibraryItem) -> Unit, o
                 if (!nested) {
                     // Results arrive as she types, as on iOS; a pasted address gets its own row below.
                     OutlinedTextField(state.query, controller::edit, Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("source-query"),
-                        label = { Text("Podcasts, publications, episodes, or a web address") }, singleLine = true,
+                        label = { Text("Search or paste a web address") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = {
                             if (!SourceDiscovery.isAddress(state.query)) controller.submit() }))
                     if (!SourceDiscovery.isAddress(state.query)) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        listOf("All", "Sources", "Episodes").forEachIndexed { index, title ->
+                        listOf("All", "Sources", "Items").forEachIndexed { index, title ->
                             SegmentedButton(selected = scope == index, onClick = { scope = index }, shape = SegmentedButtonDefaults.itemShape(index, 3)) { Text(title) }
                         }
                     }
@@ -161,8 +161,8 @@ fun SourceDiscoveryDialog(model: MagpieModel, openItem: (LibraryItem) -> Unit, o
                             if ("In your library" !in collapsed) items(local, key = { "local:${it.id}" }) { feed ->
                                 SourceResultRow(SourceResult(feed.title, feed.url ?: "", count = feed.count, imageUrl = feed.imageUrl)) { controller.close(); openSource(feed.id) }
                             }
-                            if (episodeIds.isNotEmpty()) item { ResultGroupHeading("Episodes in your library", episodeIds.size, "Episodes in your library" in collapsed) { toggle("Episodes in your library") } }
-                            if ("Episodes in your library" !in collapsed) items(episodeIds, key = { "episode:$it" }) { id -> library.items.find { it.id == id }?.let { item ->
+                            if (episodeIds.isNotEmpty()) item { ResultGroupHeading("Episodes and articles", episodeIds.size, "Episodes and articles" in collapsed) { toggle("Episodes and articles") } }
+                            if ("Episodes and articles" !in collapsed) items(episodeIds, key = { "episode:$it" }) { id -> library.items.find { it.id == id }?.let { item ->
                                 DiscoveryEpisodeRow(item, playback.item?.id == id && playback.playing,
                                     { controller.close(); openItem(item) }, { if (playback.item?.id == id && playback.playing) model.pause() else model.play(item) })
                             } }

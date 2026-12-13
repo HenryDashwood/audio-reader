@@ -83,6 +83,55 @@ struct SavedLibraryTests {
         return (model, inbox, cache)
     }
 
+    @Test func cachedPlaybackRequiresMatchingVersionAndUpdatesBookmark() throws {
+        let cached = EpisodeText(episodeID: episode.id, title: episode.title, text: "A café and a garden.")
+        let version = ArticleScript.textVersion(cached.text)
+        let state = ArticleProgressState(textVersion: version, contentID: nil,
+            revision: String(repeating: "a", count: 64), bookmark: ArticleBookmark(textVersion: version, offsetUTF16: 4))
+        let playback = ArticlePlayback(episode: episode, progress: state)
+        #expect(playback.validatedCopy(cached)?.articleProgress == state)
+        let stale = EpisodeText(episodeID: episode.id, title: episode.title, text: "Old version")
+        #expect(playback.validatedCopy(stale) == nil)
+        var differentSelection = cached
+        differentSelection.contentID = 9
+        #expect(playback.validatedCopy(differentSelection) == nil)
+    }
+
+    @Test func availabilityIndexDetectsReplacementsAndDeletion() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = OfflineCache(directory: directory)
+        let index = ArticleAvailabilityIndex()
+        var selected = episode
+        selected.contentID = 7
+        let legacy = OfflineCache.Key.articleText(episodeID: selected.id)
+        var text = EpisodeText(episodeID: selected.id, contentID: 7, title: selected.title, text: "Ready")
+        #expect(cache.save(text, for: legacy))
+        #expect(await index.available(in: cache, episodes: [selected]) == [selected.id])
+        text.contentID = 8
+        #expect(cache.save(text, for: legacy))
+        #expect(await index.available(in: cache, episodes: [selected]).isEmpty)
+        selected.contentID = 8
+        #expect(await index.available(in: cache, episodes: [selected]) == [selected.id])
+        cache.clear()
+        #expect(await index.available(in: cache, episodes: [selected]).isEmpty)
+    }
+
+    @Test func automaticRefreshSkipsRecentSuccessButManualRefreshStillRuns() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = SavedLibraryTransport(episode: episode)
+        let (model, _, _) = try setup(directory, transport: transport)
+        await model.refreshIfNeeded()
+        await model.refreshIfNeeded()
+        #expect(await transport.requests == ["GET /saved"])
+        await model.load()
+        #expect(await transport.requests == ["GET /saved", "GET /saved"])
+        model.invalidateRefresh()
+        await model.refreshIfNeeded()
+        #expect(await transport.requests.count == 3)
+    }
+
     @Test func closedLinkFormCannotSaveTheReplacementDraft() throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

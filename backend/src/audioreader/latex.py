@@ -145,6 +145,6 @@ def _mathml(source: str, block: bool) -> str | None:
     # index errors for some of what is simply malformed. Neither is worth
     # failing a whole article over, and what a blog puts between two dollar
     # signs is not ours to predict.
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - arbitrary blog LaTeX must never fail article ingestion
         logger.info("could not set %r as MathML: %s", source[:120], exc)
         return None

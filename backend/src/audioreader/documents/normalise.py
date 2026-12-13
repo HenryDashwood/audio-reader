@@ -46,7 +46,7 @@ def prepare(result: dict, fallback_title: str, *, capped: bool) -> tuple[str, st
                     f'<img alt="{escape(alt, quote=True)}" src="data:{mime};base64,{base64.b64encode(raw).decode()}">'
                 )
                 replacement.text = token
-            except Exception:
+            except Exception:  # noqa: BLE001 - keep visible caption rather than failing on broken image markup
                 pass  # Keep a visible caption rather than a remote tracking/broken image.
         image.addprevious(replacement)
         image.drop_tree()

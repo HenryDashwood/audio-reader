@@ -245,3 +245,16 @@ async def test_new_bookmark_after_filing_prevents_undo_from_restoring_an_old_pas
     assert undone["action"] == "unknown"
     assert (await current(client, article))["bookmark"]["offset_utf16"] == 0
     assert initial["progress"]["bookmark"]["offset_utf16"] == OFFSET
+
+
+async def test_cached_playback_matches_text_without_body(client, article):
+    progress = await current(client, article)
+    url = f"/episodes/{article.id}/article-progress"
+    initial = await client.get(url)
+    assert "no-store" in initial.headers["cache-control"]
+    assert initial.json()["progress"] == progress
+    accepted = (await client.put(url, json=body(progress))).json()
+    snapshot = (await client.get(url)).json()
+    assert snapshot["progress"] == accepted["progress"]
+    assert snapshot["episode"] == accepted["episode"]
+    assert TEXT not in str(snapshot)

@@ -27,12 +27,14 @@ class ReaderToolbarTest {
         }
         for (kind in ContentKind.entries) {
             compose.runOnIdle { item.value = item.value.copy(kind = kind) }
-            compose.onNodeWithContentDescription("Open the original").performClick()
+            compose.onNodeWithContentDescription("Share article").performClick()
+            compose.onNodeWithText("Open the original").performClick()
             compose.runOnIdle {
                 assertEquals(Intent.ACTION_VIEW, launched.last().action)
                 assertEquals(item.value.originalUrl, launched.last().dataString)
             }
             compose.onNodeWithContentDescription("Share article").performClick()
+            compose.onNodeWithText("Share link").performClick()
             compose.runOnIdle {
                 val chooser = launched.last()
                 assertEquals(Intent.ACTION_CHOOSER, chooser.action)
@@ -74,7 +76,8 @@ class ReaderToolbarTest {
         compose.setContent {
             MagpieTheme { Row { ReaderToolbarActions(item.value, false, false, {}, {}, { throw ActivityNotFoundException() }) } }
         }
-        compose.onNodeWithContentDescription("Open the original").performClick()
+        compose.onNodeWithContentDescription("Share article").performClick()
+        compose.onNodeWithText("Open the original").performClick()
         compose.onNodeWithText("No app is available to open this action.").assertIsDisplayed()
         compose.onNodeWithText("Close").performClick()
         compose.runOnIdle { item.value = article.copy(originalUrl = "file:///private/story") }

@@ -249,7 +249,7 @@ async def attach_missing_companions(session: AsyncSession, now: datetime | None 
             )
             if companion is not None:
                 linked += 1
-        except Exception:  # noqa: BLE001 - one newsletter's trouble must not stop the pass
+        except Exception:  # One newsletter's trouble must not stop the pass.
             logger.exception("could not look for a companion feed for %s", feed.title)
             await session.rollback()
     return linked

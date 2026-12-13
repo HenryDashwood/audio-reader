@@ -44,10 +44,14 @@ def revision(user: User, episode_id: int, position: PlaybackPosition | None) -> 
 
 async def _position_to_write(session: AsyncSession, user: User, episode_id: int) -> PlaybackPosition:
     await lock_user(session, user.id)
+    effective = (await positions_for(session, user, [episode_id])).get(episode_id)
+    return await _locked_position(session, user, episode_id, effective)
+
+
+async def _locked_position(session, user, episode_id, effective: PlaybackPosition | None) -> PlaybackPosition:
     # A new copy inherits the most recently saved state of its siblings.
     # Writes stay on the actual item; reads resolve the current group, so a
     # later import immediately inherits state without an ingest-time fanout.
-    effective = (await positions_for(session, user, [episode_id])).get(episode_id)
     selected = await session.get(SavedArticle, (user.id, episode_id))
     position = await session.get(PlaybackPosition, (user.id, episode_id), populate_existing=True)
     if position is None:
@@ -79,14 +83,20 @@ async def upsert_position(
     *,
     content_id: int | None = None,
     commit: bool = True,
+    text_version: str | None = None,
+    offset_utf16: int | None = None,
+    locked_positions: dict[int, PlaybackPosition] | None = None,
 ) -> PlaybackPosition:
-    # The user lock serializes this with filing and guarded progress requests.
-    position = await _position_to_write(session, user, episode_id)
+    # Guarded routes already acquired the user lock and checked this exact snapshot.
+    if locked_positions is None:
+        position = await _position_to_write(session, user, episode_id)
+    else:
+        position = await _locked_position(session, user, episode_id, locked_positions.get(episode_id))
     position.content_id = content_id
     position.position_seconds = position_seconds
     # An older client's newer clock supersedes the previous text bookmark.
-    position.article_text_version = None
-    position.article_offset_utf16 = None
+    position.article_text_version = text_version
+    position.article_offset_utf16 = offset_utf16
     position.completed = completed
     position.updated_at = utcnow()
     if commit:

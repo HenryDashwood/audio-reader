@@ -9,6 +9,7 @@ test long before it fails a user.
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import logfire
 import pytest
@@ -16,7 +17,7 @@ from logfire.testing import CaptureLogfire
 
 from audioreader import telemetry
 from audioreader.commands.intents import ModelDecision
-from audioreader.config import settings
+from audioreader.config import Settings, settings
 from audioreader.llm.client import LLMError
 from audioreader.llm.openai_compatible import OpenAICompatibleClient
 from audioreader.models import Episode, Feed, Subscription
@@ -47,6 +48,25 @@ def command_span(capfire: CaptureLogfire) -> dict:
     spans = [span for span in capfire.exporter.exported_spans_as_dict() if span["name"] == "command"]
     assert spans, "no command span was emitted"
     return spans[0]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_database_tracing_is_opt_in(monkeypatch, enabled):
+    from audioreader import db
+
+    assert Settings.model_fields["telemetry_sqlalchemy"].default is False
+    monkeypatch.setattr(settings, "telemetry_sqlalchemy", enabled)
+    sdk = Mock()
+    monkeypatch.setattr(telemetry, "logfire", sdk)
+    monkeypatch.setattr(telemetry, "logging", Mock())
+    telemetry.configure("test")
+
+    if enabled:
+        sdk.instrument_sqlalchemy.assert_called_once_with(engine=db.engine.sync_engine)
+    else:
+        sdk.instrument_sqlalchemy.assert_not_called()
+    sdk.instrument_httpx.assert_called_once()
+    sdk.instrument_system_metrics.assert_called_once()
 
 
 class TestCommandSpan:

@@ -155,7 +155,7 @@ def _converted(source: str, display: bool) -> lhtml.HtmlElement | None:
         if result.xpath(".//merror") or re.search(r"\\[A-Za-z]+", "".join(result.itertext())):
             return None
         return result
-    except Exception:
+    except Exception:  # noqa: BLE001 - formula text and parser errors stay out of logs
         return None  # Neither private formula text nor parser errors belong in logs.
 
 

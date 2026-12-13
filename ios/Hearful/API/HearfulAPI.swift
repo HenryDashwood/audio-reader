@@ -35,6 +35,7 @@ nonisolated protocol HearfulAPIProtocol: Sendable {
     func cancelCommand(requestID: String) async
     func libraryAction(_ action: String, episodeID: Int?, requestID: String) async throws -> CommandResponse
     func episode(id: Int) async throws -> Episode
+    func articlePlayback(id: Int) async throws -> ArticlePlayback?
     func articleText(episodeID: Int) async throws -> EpisodeText
     func recentEpisodes(limit: Int) async throws -> [Episode]
     /// Empties Latest without deleting episodes or marking them as played.
@@ -94,6 +95,8 @@ nonisolated protocol HearfulAPIProtocol: Sendable {
 }
 
 extension HearfulAPIProtocol {
+    nonisolated func articlePlayback(id: Int) async throws -> ArticlePlayback? { nil }
+
     func offlineLibraryAction(_ action: String, episodeID: Int, contentID: Int?, requestID: String, undoRequestID: String?) async throws -> CommandResponse {
         throw APIError(underlying: "Offline filing sync is unavailable.")
     }
@@ -465,6 +468,21 @@ nonisolated struct HearfulAPI: HearfulAPIProtocol {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: event)
         try await perform(request)
+    }
+
+    func articlePlayback(id: Int) async throws -> ArticlePlayback? {
+        let url = baseURL.appendingPathComponent("episodes/\(id)/article-progress")
+        do {
+            let result: ArticlePlayback = try await send(URLRequest(url: url))
+            guard result.episode.id == id, result.episode.audioURL == nil,
+                  result.progress.isValid, result.progress.contentID == result.episode.contentID else {
+                throw APIError(underlying: "Invalid article playback metadata.")
+            }
+            return result
+        } catch let error as APIError where [404, 405, 422].contains(error.statusCode ?? 0) {
+            // Earlier servers only support PUT, or text still needs extraction.
+            return nil
+        }
     }
 
     func episode(id: Int) async throws -> Episode {
@@ -912,6 +930,7 @@ nonisolated struct HearfulAPI: HearfulAPIProtocol {
         return formatter
     }()
 
+    // Same ISO8601DateFormatter thread-safety guarantee as fractionalFormatter above.
     private nonisolated(unsafe) static let plainFormatter = ISO8601DateFormatter()
 
     private static var countryCode: String? {

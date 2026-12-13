@@ -5,6 +5,7 @@ released Swift client. These cases also run in the ordinary backend gate.
 Never regenerate the frozen client just to make a backend change pass.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -164,4 +165,4 @@ async def test_released_client_exchanges(client, session, user, fake_llm, monkey
     )
 
     if output := os.environ.get("MAGPIE_CONTRACT_OUTPUT"):
-        Path(output).write_text(json.dumps(exchanges, indent=2) + "\n")
+        await asyncio.to_thread(Path(output).write_text, json.dumps(exchanges, indent=2) + "\n")

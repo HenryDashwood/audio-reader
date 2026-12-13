@@ -127,7 +127,7 @@ nonisolated struct OfflineCache {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func file(for key: Key) -> URL {
+    fileprivate func file(for key: Key) -> URL {
         directory.appending(path: key.filename)
     }
 
@@ -139,9 +139,55 @@ nonisolated struct OfflineCache {
         return encoder
     }()
 
-    private static let decoder: JSONDecoder = {
+    fileprivate static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }()
+}
+
+
+/// A cache file is replaced atomically. Validate a new file once, then use
+/// its identity for later availability checks without reading the article.
+actor ArticleAvailabilityIndex {
+    private struct Stamp: Equatable {
+        let inode: UInt64
+        let size: UInt64
+        let modified: Date
+        let episodeID: Int
+        let contentID: Int?
+    }
+    private var valid: [URL: Stamp] = [:]
+
+    func available(in cache: OfflineCache, episodes: [Episode]) -> Set<Int> {
+        var next: [URL: Stamp] = [:]
+        var ids = Set<Int>()
+        for episode in episodes {
+            var keys: [OfflineCache.Key] = [.articleText(episodeID: episode.id)]
+            if let version = episode.contentID {
+                keys.insert(.articleVersion(episodeID: episode.id, contentID: version), at: 0)
+            }
+            for key in keys {
+                let url = cache.file(for: key)
+                guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      let inode = attributes[.systemFileNumber] as? NSNumber,
+                      let size = attributes[.size] as? NSNumber,
+                      let modified = attributes[.modificationDate] as? Date else { continue }
+                let stamp = Stamp(inode: inode.uint64Value, size: size.uint64Value, modified: modified,
+                                  episodeID: episode.id, contentID: episode.contentID)
+                if valid[url] != stamp {
+                    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                          let value = try? OfflineCache.decoder.decode(EpisodeText.self, from: data),
+                          value.episodeID == episode.id,
+                          episode.contentID == nil || value.contentID == episode.contentID,
+                          !value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                }
+                next[url] = stamp
+                ids.insert(episode.id)
+                break
+            }
+        }
+        valid = next
+        return ids
+    }
 }

@@ -379,8 +379,18 @@ final class ArticlePlayer: ObservableObject, SpeechSynthesizingDelegate {
                 ) { [weak self] in
                     if andPlay { await self?.progressDrain?() }
                     try Task.checkCancellation()
-                    let selection = andPlay && saved?.articleProgress != nil
-                        ? try await api.episode(id: episode.id) : episode
+                    var selection = episode
+                    if andPlay, let saved, saved.articleProgress != nil {
+                        if let playback = try await api.articlePlayback(id: episode.id) {
+                            if !savedMayBeFeedTeaser, let copy = playback.validatedCopy(saved) {
+                                return (playback.episode, copy)
+                            }
+                            selection = playback.episode
+                        } else {
+                            selection = try await api.episode(id: episode.id)
+                        }
+                    }
+                    try Task.checkCancellation()
                     let article = try await api.articleText(episodeID: episode.id, contentID: selection.contentID)
                     try Task.checkCancellation()
                     return (selection, article)

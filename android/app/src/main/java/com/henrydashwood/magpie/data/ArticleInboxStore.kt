@@ -33,6 +33,7 @@ class ArticleInboxStore(context: Context, name: String = "magpie_account_capture
         write(owner, next)
     } }
     override suspend fun remove(owner: String, id: String) = withContext(Dispatchers.IO) { synchronized(lock) { write(owner, read(owner).filterNot { it.id == id }) } }
+    // KTX edit(commit = true) discards the boolean result; callers must detect failed writes.
     @SuppressLint("UseKtx")
     private fun write(owner: String, rows: List<PendingArticle>) {
         val array = JSONArray().apply { rows.forEach { put(JSONObject().put("id", it.id).put("url", it.url).put("saved_at", it.savedAt)
@@ -44,6 +45,7 @@ class ArticleInboxStore(context: Context, name: String = "magpie_account_capture
     override fun owner(sessionKey: String): String? = synchronized(lock) {
         preferences.getString("owner", null).takeIf { preferences.getString("session", null) == sessionKey }
     }
+    // KTX edit(commit = true) discards the boolean result; account identity writes must be verified.
     @SuppressLint("UseKtx")
     override suspend fun remember(sessionKey: String, owner: String) = withContext(Dispatchers.IO) { synchronized(lock) {
         check(preferences.edit().putString("session", sessionKey).putString("owner", owner).commit()) { "Could not remember this account on the device." }

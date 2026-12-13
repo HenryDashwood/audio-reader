@@ -222,7 +222,7 @@ async def run_scenario(scenario, world, factory):
                 errors.append("Still unresolved after the final answer")
             elif result is not None and result.status is not CommandStatus.COMPLETED:
                 errors.append(f"Final answer ended with {result.status.value}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - harness records any provider or runtime error on the run report
         errors.append(f"Provider/harness error: {type(exc).__name__}: {exc}")
     finally:
         await engine.dispose()

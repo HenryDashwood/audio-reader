@@ -42,7 +42,7 @@ struct LibraryView: View {
                     } label: {
                         Image(systemName: "mic.fill")
                     }
-                    .accessibilityLabel("Ask for something to listen to")
+                    .accessibilityLabel("Ask Magpie")
                 }
             }
         }
@@ -98,7 +98,7 @@ struct LibraryView: View {
         let matchingShows = followedShowsMatching(shows, query: feedQuery)
         return List {
             if offline {
-                Label("Offline — showing saved subscriptions", systemImage: "wifi.slash")
+                Label("Offline", systemImage: "wifi.slash")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -176,12 +176,12 @@ struct AddSourcesView: View {
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Podcasts, publications, episodes, or a web address"
+                prompt: "Search or paste a web address"
             )
             .searchScopes($searchScope) {
                 Text("All").tag(LibrarySearchScope.all)
                 Text("Sources").tag(LibrarySearchScope.shows)
-                Text("Episodes").tag(LibrarySearchScope.episodes)
+                Text("Items").tag(LibrarySearchScope.episodes)
             }
             .searchFocused($searchFocused)
             .onSubmit(of: .search) {
@@ -254,12 +254,11 @@ struct AddSourcesView: View {
                 }
 
                 if !episodeResults.isEmpty {
-                    resultGroup("Episodes in your library", count: episodeResults.count) {
+                    resultGroup("Episodes and articles", count: episodeResults.count) {
                         ForEach(episodeResults) { episode in
                             EpisodeRow(
                                 episode: episode,
-                                isCurrent: player.currentEpisode?.id == episode.id,
-                                play: { player.playReportingFailure(episode) }
+                                player: player
                             )
                             .contentShape(Rectangle())
                             .onTapGesture { openEpisode = episode }

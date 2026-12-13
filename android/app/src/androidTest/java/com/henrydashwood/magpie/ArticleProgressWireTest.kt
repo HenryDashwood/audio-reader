@@ -22,6 +22,27 @@ class ArticleProgressWireTest {
         override fun getErrorStream() = inputStream
         override fun getResponseCode() = status
     }
+    @Test fun cachedPlaybackUsesCurrentSelectionAndFallsBackOnlyForUnsupportedOrUnpreparedText() = runBlocking {
+        val hash = "a".repeat(64)
+        var status = 200
+        val api = HttpLibraryApi("https://bookmarks.invalid", connect = { url ->
+            assertEquals("/episodes/4/article-progress", url.path)
+            Connection(url, """{"episode":{"id":4,"title":"Article","content_id":8},
+                "progress":{"revision":"$hash","text_version":"$hash","content_id":8,
+                "bookmark":{"text_version":"$hash","offset_utf16":19}}}""", status)
+        })
+        val snapshot = checkNotNull(api.articlePlayback("session", 4))
+        assertEquals(8, snapshot.episode.contentId)
+        assertEquals(19, snapshot.progress.bookmark?.offsetUtf16)
+        for (code in listOf(404, 405, 422)) {
+            status = code
+            assertNull(api.articlePlayback("session", 4))
+        }
+        status = 401
+        val failure = runCatching { api.articlePlayback("session", 4) }.exceptionOrNull()
+        assertEquals(401, (failure as AccountFailure).status)
+    }
+
     @Test fun immutableTextCoordinatesUseTheirOwnRouteAndKeepCurrentAndAcceptedStateSeparate() = runBlocking {
         val version = "a".repeat(64); val accepted = "b".repeat(64); var current = accepted
         val connections = mutableListOf<Connection>()

@@ -42,6 +42,7 @@ from audioreader.newsletters import companions
 from audioreader.ratelimit import SlidingWindow
 from audioreader.routers.auth import has_current_ai_data_sharing_consent
 from audioreader.schemas import (
+    ArticlePlaybackRead,
     ArticleProgressRead,
     ArticleProgressUpdate,
     EpisodeRead,
@@ -140,17 +141,22 @@ async def counts_for(session: AsyncSession, feed_id: int) -> tuple[int, int]:
     return row[0] or 0, row[1] or 0
 
 
-async def episodes_read(session: AsyncSession, user: User, episodes: Sequence[Episode]) -> list[EpisodeRead]:
+async def episodes_read(
+    session: AsyncSession, user: User, episodes: Sequence[Episode], *, stored=None
+) -> list[EpisodeRead]:
     """Episode payloads with the user's playback position and artwork folded in.
 
     Callers must load each episode's feed eagerly (joinedload): the artwork
     fallback reads episode.feed, and a lazy load inside an async request is an
     error, not a query.
     """
-    stored = await positions.positions_for(session, user, (episode.id for episode in episodes))
+    if stored is None:
+        stored = await positions.positions_for(session, user, (episode.id for episode in episodes))
     group = await groups.catalog(session, user.id)
+    selections, documents = await saved.metadata_for(session, user, [episode.id for episode in episodes])
     reads = []
     for episode in episodes:
+        selection = selections.get(episode.id)
         read = EpisodeRead.model_validate(episode)
         read.feed_title = episode.feed.title if episode.feed else (urlsplit(episode.link or "").hostname or "Saved")
         read.feed_url = episode.feed.url if episode.feed else None
@@ -164,7 +170,7 @@ async def episodes_read(session: AsyncSession, user: User, episodes: Sequence[Ep
         # Mirrors the fallback chain in feeds/articles.py: anything that can
         # yield text marks the episode readable, so articles are playable.
         read.has_text = bool(episode.article_text or episode.content_html or episode.link or episode.description)
-        if episode.audio_url is None and read.has_text:
+        if episode.audio_url is None and read.has_text and (selection is None or selection.content is None):
             read.word_count = articles.known_word_count(episode)
         if (position := stored.get(episode.id)) is not None:
             read.position_seconds = position.position_seconds
@@ -174,7 +180,7 @@ async def episodes_read(session: AsyncSession, user: User, episodes: Sequence[Ep
             read.article_bookmark = article_progress.bookmark(stored.get(episode.id))
         if episode.audio_url is not None:
             read.progress_revision = positions.revision(user, episode.id, stored.get(episode.id))
-        reads.append(await saved.decorate(session, user, read))
+        reads.append(saved.decorate(read, selection, documents.get(episode.id)))
     return reads
 
 
@@ -701,7 +707,8 @@ async def put_podcast_progress(episode_id: int, body: PodcastProgressUpdate, ses
         return PodcastProgressRead(
             episode=(await episodes_read(session, user, [episode]))[0], accepted_revision=receipt.accepted_revision
         )
-    effective = (await positions.positions_for(session, user, [episode_id])).get(episode_id)
+    stored = await positions.positions_for(session, user, [episode_id])
+    effective = stored.get(episode_id)
     if body.expected_revision != positions.revision(user, episode_id, effective):
         raise HTTPException(
             409,
@@ -711,7 +718,7 @@ async def put_podcast_progress(episode_id: int, body: PodcastProgressUpdate, ses
             },
         )
     position = await positions.upsert_position(
-        session, user, episode_id, body.position_seconds, body.completed, commit=False
+        session, user, episode_id, body.position_seconds, body.completed, commit=False, locked_positions=stored
     )
     accepted = positions.revision(user, episode_id, position)
     session.add(
@@ -726,15 +733,31 @@ async def put_podcast_progress(episode_id: int, body: PodcastProgressUpdate, ses
             PodcastProgressReceipt.user_id == user.id, PodcastProgressReceipt.created_at < utcnow() - timedelta(days=7)
         )
     )
+    read = (await episodes_read(session, user, [episode], stored={episode_id: position}))[0]
     await session.commit()
-    return PodcastProgressRead(episode=(await episodes_read(session, user, [episode]))[0], accepted_revision=accepted)
+    return PodcastProgressRead(episode=read, accepted_revision=accepted)
+
+
+@episodes_router.get("/{episode_id}/article-progress")
+async def article_playback(
+    episode_id: int, session: Session, user: CurrentUser, response: Response
+) -> ArticlePlaybackRead:
+    """Validate a cached reading copy and refresh its bookmark without sending the body."""
+    response.headers["Cache-Control"] = "private, no-store"
+    await positions.lock_user(session, user.id)
+    episode = await saved.accessible_episode(session, user, episode_id)
+    stored = await positions.positions_for(session, user, [episode_id])
+    progress, _ = await article_progress.current(session, user, episode, stored=stored)
+    read = (await episodes_read(session, user, [episode], stored=stored))[0]
+    return ArticlePlaybackRead(episode=read, progress=progress)
 
 
 @episodes_router.put("/{episode_id}/article-progress", response_model=ArticleProgressRead)
 async def put_article_progress(episode_id: int, body: ArticleProgressUpdate, session: Session, user: CurrentUser):
     await positions.lock_user(session, user.id)
     episode = await saved.accessible_episode(session, user, episode_id)
-    progress, text = await article_progress.current(session, user, episode)
+    stored = await positions.positions_for(session, user, [episode_id])
+    progress, text = await article_progress.current(session, user, episode, stored=stored)
     fingerprint = hashlib.sha256(f"{episode_id}:{body.model_dump_json()}".encode()).hexdigest()
     receipt = await session.get(ArticleProgressReceipt, (user.id, body.request_id))
     if receipt is not None:
@@ -762,12 +785,18 @@ async def put_article_progress(episode_id: int, body: ArticleProgressUpdate, ses
     # the exact text offset; Android never uploads locally rendered seconds.
     seconds = len(prefix.split()) * 60 / 170
     position = await positions.upsert_position(
-        session, user, episode_id, seconds, body.completed, content_id=body.content_id, commit=False
+        session,
+        user,
+        episode_id,
+        seconds,
+        body.completed,
+        content_id=body.content_id,
+        commit=False,
+        locked_positions=stored,
+        text_version=body.text_version,
+        offset_utf16=body.offset_utf16,
     )
-    position.article_text_version = body.text_version
-    position.article_offset_utf16 = body.offset_utf16
-    await session.flush()
-    current, _ = await article_progress.current(session, user, episode)
+    current = article_progress.state(user, episode_id, position, progress.content_id, progress.text_version)
     session.add(
         ArticleProgressReceipt(
             user_id=user.id, request_id=body.request_id, fingerprint=fingerprint, accepted_revision=current.revision
@@ -778,9 +807,10 @@ async def put_article_progress(episode_id: int, body: ArticleProgressUpdate, ses
             ArticleProgressReceipt.user_id == user.id, ArticleProgressReceipt.created_at < utcnow() - timedelta(days=7)
         )
     )
+    read = (await episodes_read(session, user, [episode], stored={episode_id: position}))[0]
     await session.commit()
     return ArticleProgressRead(
-        episode=(await episodes_read(session, user, [episode]))[0],
+        episode=read,
         progress=current,
         accepted_revision=current.revision,
     )

@@ -122,13 +122,13 @@ class ListeningMetadataTest {
         compose.onNodeWithText("Latest").performClick()
         compose.onNodeWithContentDescription("Play Continue podcast").performClick()
         compose.waitUntil(15_000) { model.player.value.playing && model.player.value.durationMs == 300_000L }
-        // As on iOS: the row says how long is left; the speaker marks the current item.
         compose.onNodeWithText("3 min left").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Playing Continue podcast").assertIsDisplayed()
-        compose.runOnUiThread { model.seek(195_000); model.pause() }
+        compose.onNodeWithContentDescription("Pause Continue podcast").performClick()
+        compose.runOnUiThread { model.seek(195_000) }
         compose.waitUntil(10_000) { !model.player.value.playing && model.player.value.positionMs >= 195_000 }
         compose.onNodeWithText("2 min left").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Playing Continue podcast").assertIsDisplayed() // still current while paused
+        compose.onNodeWithContentDescription("Resume Continue podcast").performClick()
+        compose.waitUntil(10_000) { model.player.value.playing }
         compose.onAllNodes(hasText("Continue podcast") and hasAnyAncestor(hasTestTag("story-list"))).assertCountEquals(1)
         val item = library.state.value.items.first { it.episodeId == 1 }
         assertEquals(api.cover, MediaLibraryCatalog.media(item).mediaMetadata.artworkUri.toString())

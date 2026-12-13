@@ -40,7 +40,8 @@ class ArticleProgressLibraryTest {
         override suspend fun userId(token: String) = "reader"
         override suspend fun feeds(token: String): List<LibraryFeed> { connected(); return emptyList() }
         override suspend fun latest(token: String): List<RemoteEpisode> { connected(); return listOf(row) }
-        override suspend fun saved(token: String) = latest(token)
+        var savedGate: CompletableDeferred<Unit>? = null
+        override suspend fun saved(token: String) = latest(token).also { savedGate?.await() }
         override suspend fun episodes(token: String, feedId: String, query: String) = latest(token)
         override suspend fun search(token: String, query: String) = latest(token)
         override suspend fun episode(token: String, episodeId: Int): RemoteEpisode { connected(); return row }
@@ -49,6 +50,10 @@ class ArticleProgressLibraryTest {
             assertEquals(row.contentId, contentId)
             return RemoteText(1, row.contentId, body, null, 8,
                 articleProgress = ArticleProgressState(hash, row.contentId, revision, row.articleBookmark))
+        }
+        override suspend fun articlePlayback(token: String, episodeId: Int): ArticlePlayback {
+            connected()
+            return ArticlePlayback(row, ArticleProgressState(hash, row.contentId, revision, row.articleBookmark))
         }
         override suspend fun articleProgress(token: String, episodeId: Int, report: ArticleProgressReport): ArticleProgressReceipt {
             reports += report; connected(); gate?.await()
@@ -78,6 +83,25 @@ class ArticleProgressLibraryTest {
         assertEquals(1, base.textCalls)
         assertFalse(library.usesGuardedProgress(item))
     }
+    @Test fun lateSavedResponseCannotRewindExplicitPlayback() = runTest {
+        val api = Api()
+        val library = AccountLibrary(api, "https://articles.invalid")
+        library.changeSession("alice")
+        val id = library.state.value.items.single().id
+        library.content(id)
+        val gate = CompletableDeferred<Unit>()
+        api.savedGate = gate
+        val refresh = launch { library.refresh() }
+        runCurrent()
+        api.row = api.row.copy(articleBookmark = RemoteArticleBookmark(api.hash, 9))
+        api.revision = "b".repeat(64)
+        val resumed = library.content(id, forPlayback = true)
+        gate.complete(Unit)
+        refresh.join()
+        assertEquals(resumed, library.state.value.items.single())
+        assertEquals(9, resumed.articleBookmark!!.offsetUtf16)
+    }
+
     @Test fun explicitPlayRefreshesCachedBookmarkAndChangedSelectedText() = runTest {
         val api = Api(); val library = AccountLibrary(api, "https://articles.invalid", articleQueue = ArticleProgressQueue(Store()))
         library.changeSession("alice"); val id = library.state.value.items.single().id
@@ -85,9 +109,11 @@ class ArticleProgressLibraryTest {
         api.row = api.row.copy(articleBookmark = RemoteArticleBookmark(api.hash, 9)); api.revision = "b".repeat(64)
         assertEquals(first, library.content(id)); assertEquals(1, api.textCalls)
         val resumed = library.content(id, forPlayback = true)
+        assertEquals(1, api.textCalls)
         assertEquals(9, resumed.articleBookmark!!.offsetUtf16); assertEquals(api.revision, resumed.articleProgress!!.revision)
         api.body = "A replacement 🦉 article."; api.row = api.row.copy(contentId = 8, articleBookmark = null)
         val replacement = library.content(id, forPlayback = true)
+        assertEquals(2, api.textCalls)
         assertEquals(api.hash, replacement.contentVersion); assertEquals(8, replacement.contentId)
         assertNull(replacement.articleBookmark); assertNotEquals(first.text, replacement.text)
     }

@@ -296,3 +296,26 @@ async def test_every_explicit_source_still_polls(client, session, user, pair, re
     assert summary.polled == 2
     assert summary.episodes_added == 2
     assert len((await client.get(f"/feeds/{root.id}/episodes")).json()) == 6
+
+
+async def test_only_legacy_duplicates_need_html(client, session, user, pair, monkeypatch):
+    from sqlalchemy import update
+
+    await combine(client, pair)
+    _, _, own, public = pair
+    calls = []
+    original = groups.strip_html
+
+    def track(text):
+        calls.append(text)
+        return original(text)
+
+    monkeypatch.setattr(groups, "strip_html", track)
+    group = await groups.catalog(session, user.id)
+    assert group.representatives[public[0].id] == own[0].id
+    assert not calls
+    await session.execute(update(Episode).values(group_text_length=None))
+    await session.commit()
+    group = await groups.catalog(session, user.id)
+    assert group.representatives[public[0].id] == own[0].id
+    assert len(calls) == 2

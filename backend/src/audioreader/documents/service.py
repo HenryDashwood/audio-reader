@@ -35,8 +35,10 @@ from audioreader.models import (
     User,
     utcnow,
 )
+from audioreader.worker_idle import WorkerIdle
 
 CONSENT_VERSION = 1
+idle = WorkerIdle(3)
 ACTIVE = {"queued", "submitting", "processing"}
 
 
@@ -166,7 +168,7 @@ async def enqueue(
         try:
             async with asyncio.timeout(15):
                 pages = await asyncio.to_thread(inspect_file, raw or b"")
-        except Exception:
+        except Exception:  # noqa: BLE001 - untrusted PDF inspection maps any parser error to HTTP 422
             raise HTTPException(422, "Choose an unlocked, valid PDF with at most 200 pages and 25 MiB.") from None
     stored = await session.scalar(
         select(func.coalesce(func.sum(PDFDocument.byte_count), 0)).where(PDFDocument.user_id == user.id)
@@ -205,6 +207,7 @@ async def enqueue(
     session.add(document)
     await billing.reserve(session, user, document_id, pages or 0)
     await session.commit()
+    idle.wake()
     return await episode_for(session, document)
 
 
@@ -243,6 +246,7 @@ async def retry(session: AsyncSession, user: User, document: PDFDocument) -> Epi
     saved = await session.get_one(SavedArticle, (user.id, document.episode_id))
     saved.capture_error = "Preparing PDF… You can close the app."
     await session.commit()
+    idle.wake()
     return await episode_for(session, document)
 
 

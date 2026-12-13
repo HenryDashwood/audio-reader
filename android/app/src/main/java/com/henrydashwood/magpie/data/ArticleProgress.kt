@@ -25,6 +25,8 @@ data class ArticleProgressReport(val expectedRevision: String, val textVersion: 
 data class ArticleProgressReceipt(val episode: RemoteEpisode, val progress: ArticleProgressState, val acceptedRevision: String) {
     val changedSinceAcceptance: Boolean get() = progress.revision != acceptedRevision
 }
+data class ArticlePlayback(val episode: RemoteEpisode, val progress: ArticleProgressState)
 interface ArticleProgressApi {
+    suspend fun articlePlayback(token: String, episodeId: Int): ArticlePlayback? = null
     suspend fun articleProgress(token: String, episodeId: Int, report: ArticleProgressReport): ArticleProgressReceipt
 }

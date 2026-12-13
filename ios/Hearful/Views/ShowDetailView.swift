@@ -58,8 +58,7 @@ struct ShowDetailView: View {
                         EpisodeRow(
                             episode: episode,
                             progress: player.listeningProgress(for: episode),
-                            isCurrent: player.currentEpisode?.id == episode.id,
-                            play: { player.playReportingFailure(episode) }
+                            player: player
                         )
                         .contentShape(Rectangle())
                         .onTapGesture { openEpisode = episode }
@@ -243,22 +242,21 @@ struct EpisodeRow: View {
     /// episode payload does — the player's live clock for the episode it has
     /// loaded. Nil means the payload's own saved position.
     var progress: ListeningProgress? = nil
-    var isCurrent = false
-    /// Starts it, from the row, without going to its page first.
-    ///
-    /// Tapping the row itself opens the episode — its text, its notes, what it
-    /// is about — because that is the question a list of titles usually
-    /// raises, and hearing it is a decision made after reading one. But
-    /// listening is what the app is for, so it keeps a button of its own here
-    /// rather than becoming two taps away.
-    var play: (() -> Void)?
+    @ObservedObject var player: PlaybackCoordinator
+    var isSavedList = false
+    var canPlay = true
+
+    private var isCurrent: Bool { player.currentEpisode?.id == episode.id }
+    private var playing: Bool { isCurrent && player.isPlaying }
 
     var body: some View {
         HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
             summary
-            if let play {
-                Button(action: play) {
-                    Image(systemName: isCurrent ? "speaker.wave.2.fill" : "play.circle")
+            if canPlay {
+                Button {
+                    if isCurrent { player.toggle() } else { player.playReportingFailure(episode) }
+                } label: {
+                    Image(systemName: playing ? "pause.circle.fill" : "play.circle")
                         .font(.title3)
                         .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
                         .frame(width: 44, height: 44)
@@ -275,12 +273,15 @@ struct EpisodeRow: View {
     }
 
     private var playLabel: String {
-        isCurrent ? "Playing \(episode.title)" : "Play \(episode.title)"
+        if playing { return "Pause \(episode.title)" }
+        return isCurrent ? "Resume \(episode.title)" : "Play \(episode.title)"
     }
 
     private var summary: some View {
         HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
-            Artwork(url: episode.imageURL, title: episode.feedTitle ?? "", size: 56)
+            if !isSavedList || episode.imageURL != nil {
+                Artwork(url: episode.imageURL, title: episode.feedTitle ?? "", size: isSavedList ? 36 : 56, neutralFallback: isSavedList)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(episode.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
@@ -316,7 +317,9 @@ struct EpisodeRow: View {
     /// The hint changes with the state, because the action does: playing a
     /// half-finished episode picks it up where she left off.
     private var hint: String {
-        switch resolvedProgress {
+        if playing { return "Double tap to pause" }
+        if isCurrent { return "Double tap to resume" }
+        return switch resolvedProgress {
         case .inProgress: "Double tap to carry on where you left off"
         case .played: "Double tap to play again from the start"
         case .unplayed: "Double tap to play"

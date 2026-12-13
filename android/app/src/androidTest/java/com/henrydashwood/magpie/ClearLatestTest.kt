@@ -26,7 +26,7 @@ class ClearLatestTest {
             compose.onNodeWithText("Latest").performClick()
             compose.onNodeWithContentDescription("Clear Latest").performClick()
             compose.onNodeWithText("Clear Latest?").assertIsDisplayed()
-            compose.onNodeWithText("This removes all current items from Latest without marking them as played. New episodes will still appear.").assertIsDisplayed()
+            compose.onNodeWithText("This removes all current items from Latest without marking them as played. New items will still appear.").assertIsDisplayed()
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText("Clear Latest?").assertIsDisplayed()
             compose.onNodeWithText("Cancel").performClick()

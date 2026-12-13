@@ -219,6 +219,19 @@ class HttpLibraryApi(private val baseUrl: String, private val unauthorized: (Str
         }
         return PodcastProgressReceipt(episode, accepted)
     }
+    override suspend fun articlePlayback(token: String, episodeId: Int): ArticlePlayback? {
+        require(episodeId > 0)
+        val json = try { obj(token, "episodes/$episodeId/article-progress") }
+        catch (failure: AccountFailure) {
+            // Older servers only support PUT. Some articles still need extraction.
+            if (failure.status in setOf(404, 405, 422)) return null
+            throw failure
+        }
+        val episode = decodeEpisode(json.getJSONObject("episode"))
+        val progress = decodeArticleProgress(json.getJSONObject("progress"))
+        require(episode.id == episodeId && episode.audioUrl == null && episode.contentId == progress.contentId)
+        return ArticlePlayback(episode, progress)
+    }
     override suspend fun articleProgress(token: String, episodeId: Int, report: ArticleProgressReport): ArticleProgressReceipt {
         require(episodeId > 0)
         val result = obj(token, "episodes/$episodeId/article-progress", "PUT", JSONObject()

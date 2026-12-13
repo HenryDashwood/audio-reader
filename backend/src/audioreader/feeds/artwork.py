@@ -94,7 +94,7 @@ def artwork_url_in_html(html: str, page_url: str, *, prefer_social: bool = False
     try:
         finder.feed(html)
         finder.close()
-    except Exception:  # Broken publisher markup must not stop feed ingestion.
+    except Exception:  # noqa: BLE001 - broken publisher markup must not stop feed ingestion
         pass
 
     try:
@@ -163,7 +163,7 @@ async def website_artwork_url(site_url: str | None, feed_url: str) -> str | None
         return None
     try:
         content, final_url = await fetch_public_bytes(target, max_bytes=MAX_ARTICLE_BYTES)
-    except Exception as exc:  # Optional metadata must never make a healthy feed fail.
+    except Exception as exc:  # noqa: BLE001 - optional metadata must never make a healthy feed fail
         logger.info("website artwork fetch failed for %s: %s", target, exc)
         return None
     return artwork_url_in_html(content.decode("utf-8", errors="ignore"), final_url)

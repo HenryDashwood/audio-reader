@@ -48,8 +48,7 @@ struct PodcastPreviewView: View {
                         ForEach(preview.episodes) { episode in
                             EpisodeRow(
                                 episode: episode,
-                                isCurrent: player.currentEpisode?.id == episode.id,
-                                play: { player.playReportingFailure(episode) }
+                                player: player
                             )
                             .contentShape(Rectangle())
                             .onTapGesture { openEpisode = episode }

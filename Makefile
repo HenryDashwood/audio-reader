@@ -60,9 +60,10 @@ backend-dev:
 
 backend-check:
 	cd backend && uv sync --frozen
-	cd backend && uv run ruff check
-	cd backend && uv run ruff format --check
+	cd backend && uv run ruff check . ../scripts
+	cd backend && uv run ruff format --check . ../scripts
 	cd backend && uv run ty check
+	cd backend && uv run ty check --extra-search-path ../scripts ../scripts/*.py
 	cd backend && uv run pytest
 	cd backend && uv run pytest ../scripts/tests
 

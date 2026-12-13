@@ -28,6 +28,7 @@ struct ArticleShareButton: View {
         Group {
             if offersPDF, let link = episode.link {
                 Menu {
+                    Link(destination: link) { Label("Open the original", systemImage: "safari") }
                     ShareLink(item: link, subject: Text(episode.title),
                               preview: SharePreview(episode.title, image: previewImage)) {
                         Label("Share link", systemImage: "link")
@@ -44,7 +45,7 @@ struct ArticleShareButton: View {
         }
         .disabled(export.busy)
         .accessibilityLabel(export.busy ? "Preparing PDF" : "Share article")
-        .accessibilityHint(offersPDF ? (episode.link == nil ? "Exports this article as a PDF" : "Choose a link or PDF")
+        .accessibilityHint(offersPDF ? (episode.link == nil ? "Exports this article as a PDF" : "Open the original, share a link or export a PDF")
                                    : "Opens the share sheet for this article’s original link")
         .accessibilityIdentifier("article-share")
         .sheet(item: Binding(get: { export.file }, set: { if $0 == nil { export.clear() } })) { file in

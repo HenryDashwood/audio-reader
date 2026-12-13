@@ -60,7 +60,7 @@ def main() -> None:
         limits()
         warnings = run(Path(sys.argv[1]))
         print(json.dumps({"warnings": warnings}))
-    except Exception:
+    except Exception:  # noqa: BLE001 - subprocess boundary hides raw compiler details that may contain private text
         # Rich compiler errors can contain the private article. The parent
         # receives a failure code and supplies a safe, actionable message.
         raise SystemExit(1) from None

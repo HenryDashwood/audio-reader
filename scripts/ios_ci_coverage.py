@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from deploy_backend import DeploymentError, github, output, validate_sha  # noqa: E402
+from deploy_backend import DeploymentError, github, output, validate_sha
 
 IOS_JOB = "iOS tests"
 # Must match the `ios` paths filter in .github/workflows/ci.yml, including the

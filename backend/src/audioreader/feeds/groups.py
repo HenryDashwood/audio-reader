@@ -111,20 +111,22 @@ async def _catalog(session: AsyncSession, user_id: uuid.UUID) -> Catalog:
             result.cursors.setdefault(feed.companion_feed_id, feed.companion_latest_after_episode_id)
     rows = (
         await session.execute(
-            select(
-                Episode.id, Episode.feed_id, Episode.link, Episode.content_html, Episode.description, Episode.title
-            ).where(Episode.feed_id.in_(result.roots))
+            select(Episode.id, Episode.feed_id, Episode.link, Episode.group_text_length, Episode.title).where(
+                Episode.feed_id.in_(result.roots)
+            )
         )
     ).all()
-    buckets: dict[tuple[int, str | int], list[tuple[int, int, int]]] = {}
-    for item_id, feed_id, link, content, description, _ in rows:
+    buckets: dict[tuple[int, str | int], list[tuple[int, int]]] = {}
+    lengths = {}
+    for item_id, feed_id, link, size, _ in rows:
         if feed_id is None:  # Excluded by the query; this narrows the type.
             continue
         root = result.roots[feed_id]
         result.episode_feeds[item_id] = feed_id
         key = (root, article_key(link) or item_id)
-        size = len(strip_html(content or description or ""))
-        buckets.setdefault(key, []).append((item_id, feed_id, size))
+        if size is not None:
+            lengths[item_id] = size
+        buckets.setdefault(key, []).append((item_id, feed_id))
     parents = {row[0]: row[0] for row in rows}
 
     def representative(item_id: int) -> int:
@@ -138,8 +140,8 @@ async def _catalog(session: AsyncSession, user_id: uuid.UUID) -> Catalog:
 
     for items in buckets.values():
         # Do not collapse a publisher's distinct entries within one source.
-        if len({feed_id for _, feed_id, _ in items}) > 1:
-            for item_id, _, _ in items[1:]:
+        if len({feed_id for _, feed_id in items}) > 1:
+            for item_id, _ in items[1:]:
                 join(items[0][0], item_id)
 
     # Preserve the existing email-companion rule for tracking links. Title
@@ -150,20 +152,29 @@ async def _catalog(session: AsyncSession, user_id: uuid.UUID) -> Catalog:
     for feed in feeds:
         if feed.companion_feed_id is None:
             continue
-        own_titles = {_title_key(row[5]): row[0] for row in rows if row[1] == feed.id}
+        own_titles = {_title_key(row.title): row[0] for row in rows if row[1] == feed.id}
         for row in rows:
-            if row[1] == feed.companion_feed_id and (own_id := own_titles.get(_title_key(row[5]))) is not None:
+            if row[1] == feed.companion_feed_id and (own_id := own_titles.get(_title_key(row.title))) is not None:
                 join(own_id, row[0])
 
-    merged: dict[int, list[tuple[int, int, int]]] = {}
+    merged: dict[int, list[tuple[int, int]]] = {}
     for items in buckets.values():
         for item in items:
             merged.setdefault(representative(item[0]), []).append(item)
+    # Older rows predate the length column. Only duplicate sets need their bodies.
+    missing = [
+        item_id for items in merged.values() if len(items) > 1 for item_id, _ in items if item_id not in lengths
+    ]
+    if missing:
+        for item_id, html, description in await session.execute(
+            select(Episode.id, Episode.content_html, Episode.description).where(Episode.id.in_(missing))
+        ):
+            lengths[item_id] = len(strip_html(html or description))
     for items in merged.values():
         root = result.roots[items[0][1]]
         # Richer text wins without classifying or hiding short posts. Stable
         # ties prefer the displayed publication, then the oldest stored copy.
-        preferred = max(items, key=lambda item: (item[2], item[1] == root, -item[0]))[0]
+        preferred = max(items, key=lambda item: (lengths.get(item[0], 0), item[1] == root, -item[0]))[0]
         result.copies[preferred] = [item[0] for item in items]
         result.representatives.update({item[0]: preferred for item in items})
     return result

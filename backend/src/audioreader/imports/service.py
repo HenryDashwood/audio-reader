@@ -38,6 +38,7 @@ from audioreader.models import (
 from audioreader.models import (
     SubscriptionImportLease as Lease,
 )
+from audioreader.worker_idle import WorkerIdle
 
 ACTIVE = ("queued", "running")
 PENDING = ("pending", "processing")
@@ -126,7 +127,10 @@ async def current(session: AsyncSession, user: User) -> Job | None:
 async def preview(session: AsyncSession, user: User, parsed: Preview) -> Job:
     active = await session.scalar(select(Job).where(Job.active_user == str(user.id)))
     if active:
-        raise problem("An import is already running. Open it before starting another.")
+        # An expired lease must not block a new import between hourly sweeps.
+        if await session.scalar(select(Job.id).where(Job.id == active.id, Job.expires_at > utcnow())):
+            raise problem("An import is already running. Open it before starting another.")
+        await cleanup(session)
     # Bound abandoned reviews, including their private URLs. Explicit deletes also
     # work with SQLite test connections that don't enable foreign-key cascades.
     drafts = select(Job.id).where(Job.user_id == user.id, Job.status == "draft")
@@ -174,6 +178,9 @@ async def preview(session: AsyncSession, user: User, parsed: Preview) -> Job:
     return job
 
 
+idle = WorkerIdle(2)
+
+
 async def start(session: AsyncSession, user: User, job: Job, body: Start) -> Job:
     chosen = set(body.entry_ids)
     fingerprint = hashlib.sha256(json.dumps(sorted(chosen)).encode()).hexdigest()
@@ -209,6 +216,7 @@ async def start(session: AsyncSession, user: User, job: Job, body: Start) -> Job
     except IntegrityError as exc:
         await session.rollback()
         raise problem("An import or request with this identifier already exists. Open your current import.") from exc
+    idle.wake()
     await session.refresh(job)
     return job
 
@@ -267,6 +275,7 @@ async def retry(session: AsyncSession, user: User, job: Job, body: Retry) -> Job
     except IntegrityError as exc:
         await session.rollback()
         raise problem("An import is already running. Open its progress.") from exc
+    idle.wake()
     return new
 
 
@@ -298,16 +307,26 @@ async def process_one(maker: async_sessionmaker[AsyncSession]) -> bool:
     commit together only after checking both the global fence and job state.
     """
     async with maker() as session:
+        # Idle workers need neither a lease write nor a release transaction.
+        if (
+            await session.scalar(select(Job.id).where(Job.status.in_(ACTIVE), Job.expires_at > utcnow()).limit(1))
+            is None
+        ):
+            return False
         token = await claim_lease(session)
         if token is None:
             return False
         cooldown = 2.0
         try:
-            await cleanup(session)
             row = await session.scalar(
                 select(Item)
                 .join(Job)
-                .where(Job.status.in_(ACTIVE), Item.status.in_(PENDING), Item.next_attempt_at <= utcnow())
+                .where(
+                    Job.status.in_(ACTIVE),
+                    Job.expires_at > utcnow(),
+                    Item.status.in_(PENDING),
+                    Item.next_attempt_at <= utcnow(),
+                )
                 .order_by(Job.updated_at, Item.ordinal)
                 .limit(1)
             )
@@ -349,7 +368,7 @@ async def process_one(maker: async_sessionmaker[AsyncSession]) -> bool:
                 error, retryable = "The publisher is temporarily unavailable.", True
             except IntegrityError:
                 error, retryable = "This subscription changed while importing. Try again.", True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - record safe failure per import item without leaking input
                 # No exception message: it may contain a private URL or file data.
                 logger.warning("import preparation failed (%s)", type(exc).__name__)
                 error, retryable = "This subscription could not be imported. Try again.", True
@@ -423,11 +442,18 @@ async def process_one(maker: async_sessionmaker[AsyncSession]) -> bool:
 
 
 async def run(maker: async_sessionmaker[AsyncSession]):
+    loop = asyncio.get_running_loop()
+    next_cleanup = 0.0
     while True:
+        worked = False
         try:
-            await process_one(maker)
+            if loop.time() >= next_cleanup:
+                async with maker() as session:
+                    await cleanup(session)
+                next_cleanup = loop.time() + 3600
+            worked = await process_one(maker)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - background worker loop must recover after unexpected errors
             logger.warning("import worker will recover (%s)", type(exc).__name__)
-        await asyncio.sleep(2)
+        await idle.wait(worked)

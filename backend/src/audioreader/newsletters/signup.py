@@ -143,7 +143,7 @@ async def plan_signup(url: str) -> SignupPlan:
     origin = f"{urlsplit(final_url).scheme}://{urlsplit(final_url).netloc}"
     try:
         document = lxml_html.document_fromstring(html)
-    except Exception as exc:  # noqa: BLE001 - lxml's parser errors are a long list
+    except Exception as exc:  # lxml's parser errors are a long list.
         raise SignupUnsupported("no_form", "the page could not be read") from exc
     publication = _publication_title(document, domain)
 
@@ -375,7 +375,7 @@ def confirmation_link(html: str | None, text: str | None, *, sign_in: bool = Fal
     if html:
         try:
             document = lxml_html.document_fromstring(html)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - malformed confirmation HTML falls back to plain-text link scan
             document = None
         if document is not None:
             anchors = [

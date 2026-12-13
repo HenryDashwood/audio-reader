@@ -22,12 +22,12 @@ struct LatestView: View {
                     ProgressView("Loading…")
                 case .failed(let message):
                     ContentUnavailableView(
-                        "Could not load episodes", systemImage: "wifi.exclamationmark",
+                        "Could not load Latest", systemImage: "wifi.exclamationmark",
                         description: Text(message))
                 case .loaded(let episodes) where episodes.isEmpty && pendingModel.pending.isEmpty:
                     ContentUnavailableView(
                         "You're caught up", systemImage: "checkmark.circle",
-                        description: Text("New episodes from your shows will appear here."))
+                        description: Text("New episodes and articles will appear here."))
                 case .loaded(let episodes):
                     episodeList(episodes, offline: false)
                 case .stale(let episodes):
@@ -57,7 +57,7 @@ struct LatestView: View {
                     Button { openVoiceSheet($showingVoice) } label: {
                         Image(systemName: "mic.fill")
                     }
-                    .accessibilityLabel("Ask for something to listen to")
+                    .accessibilityLabel("Ask Magpie")
                 }
             }
             .alert(
@@ -114,7 +114,7 @@ struct LatestView: View {
             OfflineSyncNotice()
             PendingNewslettersSection(model: pendingModel)
             if offline {
-                Label("Offline — showing the last episodes we saw", systemImage: "wifi.slash")
+                Label("Offline", systemImage: "wifi.slash")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -147,8 +147,7 @@ struct LatestView: View {
         EpisodeRow(
             episode: episode,
             progress: player.listeningProgress(for: episode),
-            isCurrent: player.currentEpisode?.id == episode.id,
-            play: { player.playReportingFailure(episode) }
+            player: player
         )
         .contentShape(Rectangle())
         .onTapGesture { openEpisode = episode }
@@ -183,7 +182,7 @@ private struct ClearLatestButton: View {
         } message: {
             Text(
                 "This removes all current items from Latest without marking them as played. "
-                    + "New episodes will still appear."
+                    + "New items will still appear."
             )
         }
     }

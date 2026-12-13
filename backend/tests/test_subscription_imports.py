@@ -321,3 +321,21 @@ async def test_unbounded_publisher_hint_cannot_break_worker(client, session, mak
     assert not result["items"][0]["retryable"]
     lease = await session.get(Lease, 1)
     assert lease.until.replace(tzinfo=utcnow().tzinfo) < utcnow() + timedelta(seconds=5)
+
+
+async def test_idle_poll_never_writes_a_lease(session, maker):
+    assert not await service.process_one(maker)
+    assert await session.get(Lease, 1) is None
+
+
+async def test_new_import_wakes_idle_worker(client, monkeypatch):
+    from audioreader.worker_idle import WorkerIdle
+
+    idle = WorkerIdle(2)
+    idle.delay = 30
+    monkeypatch.setattr(service, "idle", idle)
+    job = await preview(client)
+    assert (await start(client, job)).is_success
+    await asyncio.wait_for(idle.wait(False), timeout=1)
+    assert idle.delay == 2
+    assert not idle.event.is_set()

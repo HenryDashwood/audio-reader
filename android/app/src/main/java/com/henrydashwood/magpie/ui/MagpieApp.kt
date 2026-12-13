@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -263,7 +262,7 @@ fun MagpieApp(model: MagpieModel, appleReturn: Int = 0, savedReturn: Int = 0,
                             download = if (snapshot.live && selectedItem.audioUrl != null) { { DownloadButton(model, selectedItem) } } else null,
                             exportPDF = if (snapshot.live && selectedItem.kind == ContentKind.Article && selectedItem.episodeId != null)
                                 { { model.exportArticle(selectedItem) } } else null,
-                            shareSession = "${snapshot.owner}:${snapshot.revision}")
+                            shareSession = "${snapshot.owner}:${snapshot.revision}", showPlayback = playback.item?.id != selectedItem.id)
                     } else if (selectedSource != null || destination == Destination.Following || destination == Destination.Saved) {
                         IconButton(onClick = { showingSearch = !showingSearch; query = "" }) {
                             Icon(if (showingSearch) Icons.Rounded.Close else Icons.Rounded.Search,
@@ -505,14 +504,15 @@ private fun ItemList(items: List<LibraryItem>, saved: Set<String>, query: String
         }
     }
     val visibleLinks = if (savedOnly && !showingFinished) pendingLinks.filter { it.contains(query, ignoreCase = true) } else emptyList()
+    var reviewExpanded by rememberSaveable(newsletters?.revision, newsletters?.pending?.isNotEmpty()) { mutableStateOf(false) }
     val waitingSenders = newsletters?.pending.orEmpty().isNotEmpty()
     val nothing = visible.isEmpty() && visibleLinks.isEmpty() && pending.isEmpty() && !waitingSenders
     if (live && source == null && items.isEmpty() && pending.isEmpty() && !waitingSenders) {
-        if (notice != null) return FailedState(if (savedOnly) "Could not load saved articles" else "Could not load episodes", notice, retry)
+        if (notice != null) return FailedState(if (savedOnly) "Could not load saved articles" else "Could not load Latest", notice, retry)
         if (loading) return LoadingState()
     }
     LazyColumn(Modifier.fillMaxSize().testTag("story-list")) {
-        if (model != null && newsletters != null) pendingNewsletters(model, newsletters)
+        if (model != null && newsletters != null) pendingNewsletters(model, newsletters, reviewExpanded) { reviewExpanded = !reviewExpanded }
         notice?.let { item { NoticeRow(it) } }
         if (savedOnly) item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -533,7 +533,7 @@ private fun ItemList(items: List<LibraryItem>, saved: Set<String>, query: String
             savedOnly -> EmptyState(if (query.isNotBlank()) "No results for “$query”" else "Nothing here yet",
                 if (query.isNotBlank()) "Check the spelling or try a new search." else if (showingFinished) "Articles you finish stay here."
                 else "Share a web page to Magpie, or add a link above.", Icons.Rounded.BookmarkBorder)
-            else -> EmptyState("You're caught up", "New episodes from your shows will appear here.", Icons.Rounded.CheckCircleOutline)
+            else -> EmptyState("You're caught up", "New episodes and articles will appear here.", Icons.Rounded.CheckCircleOutline)
         } }
         items(pending, key = { "account-pending:${it.id}" }) { if (model != null) SavedPendingRow(it, model) }
         items(visibleLinks, key = { "pending:$it" }) { url -> PendingLinkRow(url) { removePendingLink(url) } }
@@ -644,14 +644,15 @@ private fun StoryMetadata(item: LibraryItem, progress: ListeningPresentation?) {
 }
 
 @Composable
-private fun StoryRow(item: LibraryItem, open: () -> Unit, play: (() -> Unit)? = null, actions: List<StoryAction> = emptyList(), showActions: (() -> Unit)? = null, progress: ListeningPresentation? = null, currentLabel: String? = null) {
+private fun StoryRow(item: LibraryItem, open: () -> Unit, play: (() -> Unit)? = null, actions: List<StoryAction> = emptyList(), showActions: (() -> Unit)? = null, progress: ListeningPresentation? = null, playbackState: RowPlayback = RowPlayback.Idle, savedList: Boolean = false) {
     val largeText = LocalDensity.current.fontScale > 1.3f
+    val showArtwork = !savedList || !item.imageUrl.isNullOrBlank()
     Column {
     Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         ListItem(
             // The current item's title is bolder, as on iOS; its play button says the rest.
             headlineContent = { Text(item.title, maxLines = if (largeText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                fontWeight = if (currentLabel != null) FontWeight.SemiBold else null) },
+                fontWeight = if (playbackState != RowPlayback.Idle) FontWeight.SemiBold else null) },
             supportingContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(item.source, maxLines = if (largeText) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
@@ -661,20 +662,27 @@ private fun StoryRow(item: LibraryItem, open: () -> Unit, play: (() -> Unit)? = 
                         maxLines = if (largeText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                 }
             },
-            leadingContent = { SourceArtwork(item.source, Modifier.size(56.dp), item.imageUrl) },
+            leadingContent = if (showArtwork) {
+                { ArtworkOrMonogram(item.source, item.imageUrl, Modifier.size(if (savedList) 36.dp else 56.dp), neutralFallback = savedList) }
+            } else null,
             modifier = Modifier.weight(1f).combinedClickable(onClickLabel = "Open ${item.title}", onClick = open,
                 onLongClickLabel = if (showActions != null) "Item actions" else null, onLongClick = showActions)
                 .semantics { customActions = actions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.perform(); true } } },
         )
-        if (play != null) IconButton(onClick = play, modifier = Modifier.size(48.dp)) {
-            // As on iOS, the current item shows the speaker whether playing or paused.
-            if (currentLabel != null) Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Playing ${item.title}", tint = MaterialTheme.colorScheme.primary)
-            else Icon(Icons.Rounded.PlayCircleOutline, "Play ${item.title}")
+        if (play != null) IconButton(onClick = play, enabled = playbackState != RowPlayback.Preparing, modifier = Modifier.size(48.dp)) {
+            when (playbackState) {
+                RowPlayback.Playing -> Icon(Icons.Rounded.PauseCircle, "Pause ${item.title}", tint = MaterialTheme.colorScheme.primary)
+                RowPlayback.Paused -> Icon(Icons.Rounded.PlayCircleOutline, "Resume ${item.title}", tint = MaterialTheme.colorScheme.primary)
+                RowPlayback.Preparing -> CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = "Preparing ${item.title}" })
+                RowPlayback.Idle -> Icon(Icons.Rounded.PlayCircleOutline, "Play ${item.title}")
+            }
         }
     }
-    HorizontalDivider(Modifier.padding(start = 88.dp))
+    HorizontalDivider(Modifier.padding(start = if (!showArtwork) 16.dp else if (savedList) 68.dp else 88.dp))
     }
 }
+
+private enum class RowPlayback { Idle, Preparing, Playing, Paused }
 
 private data class StoryAction(val label: String, val icon: ImageVector, val perform: () -> Unit, val enabled: Boolean = true,
     /** The swipe background, as iOS tints each filing action. */
@@ -716,8 +724,13 @@ private fun LibraryStoryRow(model: MagpieModel, item: LibraryItem, open: () -> U
     val preparation by model.preparation.collectAsStateWithLifecycle()
     val finished by model.finished.collectAsStateWithLifecycle()
     val progress = remember(item, playback, finished) { model.listeningPresentation(item, playback) }
-    val currentLabel = if (preparation.itemId == item.id && preparation.message != null) "Preparing"
-        else if (playback.item?.id != item.id) null else if (playback.buffering) "Preparing" else if (playback.playing) "Playing" else "Paused"
+    val playbackState = when {
+        preparation.itemId == item.id && preparation.message != null -> RowPlayback.Preparing
+        playback.item?.id != item.id -> RowPlayback.Idle
+        playback.buffering -> RowPlayback.Preparing
+        playback.playing -> RowPlayback.Playing
+        else -> RowPlayback.Paused
+    }
     val dismissed by model.dismissedFromLatest.collectAsStateWithLifecycle()
     val isDismissed = item.dismissed || item.id in dismissed
     // Leading edge removes (Latest: dismiss; Saved: the bookmark); trailing completes or restores.
@@ -747,7 +760,8 @@ private fun LibraryStoryRow(model: MagpieModel, item: LibraryItem, open: () -> U
         DownloadStatus.Downloaded -> StoryAction("Remove download", Icons.Rounded.Delete, { model.removeDownload(item) })
         else -> StoryAction("Download", Icons.Rounded.Download, { model.requestDownload(listOf(item)) })
     }
-    ActionStoryRow(item, open, play, menu + listOfNotNull(download), leading, trailing, progress, currentLabel, below)
+    val playbackAction = if (playback.item?.id == item.id) model::toggle else play
+    ActionStoryRow(item, open, playbackAction, menu + listOfNotNull(download), leading, trailing, progress, playbackState, list == RowList.Saved, below)
 }
 
 @Composable
@@ -767,7 +781,7 @@ private fun ItemFilingStatus(model: MagpieModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActionStoryRow(item: LibraryItem, open: () -> Unit, play: () -> Unit,
-    actions: List<StoryAction>, leadingAction: StoryAction?, trailingAction: StoryAction?, progress: ListeningPresentation, currentLabel: String?,
+    actions: List<StoryAction>, leadingAction: StoryAction?, trailingAction: StoryAction?, progress: ListeningPresentation, playbackState: RowPlayback, savedList: Boolean,
     below: (@Composable () -> Unit)? = null) {
     var expanded by remember(item.id) { mutableStateOf(false) }
     val currentLeading by rememberUpdatedState(leadingAction)
@@ -795,7 +809,7 @@ private fun ActionStoryRow(item: LibraryItem, open: () -> Unit, play: () -> Unit
                     }
                 }
             }) {
-            Surface { Column { StoryRow(item, open, play, actions, { expanded = true }, progress, currentLabel); below?.invoke() } }
+            Surface { Column { StoryRow(item, open, play, actions, { expanded = true }, progress, playbackState, savedList); below?.invoke() } }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             actions.forEach { action ->

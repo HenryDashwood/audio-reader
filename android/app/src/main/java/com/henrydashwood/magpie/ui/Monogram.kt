@@ -4,6 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -59,11 +63,17 @@ fun Monogram(title: String, modifier: Modifier = Modifier) {
  * Corners are 14% of the size.
  */
 @Composable
-fun ArtworkOrMonogram(title: String, url: String?, modifier: Modifier = Modifier) {
+fun ArtworkOrMonogram(title: String, url: String?, modifier: Modifier = Modifier, neutralFallback: Boolean = false) {
     val image = publisherArtwork(url)
     var loaded by remember(image) { mutableStateOf(false) }
     Box(modifier.clip(RoundedCornerShape(percent = 14)), contentAlignment = Alignment.Center) {
-        if (!loaded) Monogram(title, Modifier.fillMaxSize())
+        if (!loaded) {
+            if (neutralFallback) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.Article, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else Monogram(title, Modifier.fillMaxSize())
+        }
         if (image != null) AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(), onSuccess = { loaded = true }, onError = { loaded = false })
     }

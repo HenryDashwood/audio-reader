@@ -34,7 +34,7 @@ def prefix_at(text: str, offset: int) -> str:
         raise HTTPException(422, detail="The article bookmark splits a character.") from error
 
 
-async def current(session, user, episode) -> tuple[ArticleProgressState, str]:
+async def current(session, user, episode, *, stored=None) -> tuple[ArticleProgressState, str]:
     """Resolve current text without network work or commits inside a progress write."""
     if episode.audio_url is not None:
         raise HTTPException(422, detail="Audio episodes use podcast progress.")
@@ -58,19 +58,24 @@ async def current(session, user, episode) -> tuple[ArticleProgressState, str]:
     if not text or (episode.feed_id is None and content is None):
         raise HTTPException(422, detail="Open the article to prepare its text before syncing a bookmark.")
     version = text_version(text)
-    position = (await positions.positions_for(session, user, [episode.id])).get(episode.id)
+    if stored is None:
+        stored = await positions.positions_for(session, user, [episode.id])
+    return state(user, episode.id, stored.get(episode.id), content_id, version), text
+
+
+def state(user, episode_id, position, content_id, version) -> ArticleProgressState:
     saved = bookmark(position)
     if saved is not None and saved.text_version != version:
         saved = None
     value = [
-        positions.revision(user, episode.id, position),
+        positions.revision(user, episode_id, position),
         content_id,
         version,
         position.article_text_version if position else None,
         position.article_offset_utf16 if position else None,
     ]
     revision = hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
-    return ArticleProgressState(text_version=version, content_id=content_id, revision=revision, bookmark=saved), text
+    return ArticleProgressState(text_version=version, content_id=content_id, revision=revision, bookmark=saved)
 
 
 async def decorate_text(session, user, episode, read):

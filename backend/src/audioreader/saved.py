@@ -244,7 +244,7 @@ def extract(
 ) -> tuple[str, str | None]:
     try:
         page = lxml_html.document_fromstring(raw)
-    except Exception:
+    except Exception:  # noqa: BLE001 - lxml raises C-level parser error types on malformed HTML
         # lxml exposes platform-specific parser exception classes from its C module.
         return "", None
     # The Nation marks even explicitly free articles as paid in its JSON-LD.
@@ -426,8 +426,27 @@ async def selected_content(session, user, episode_id, content_id=None):
     return saved.content if saved else None
 
 
-async def decorate(session, user, read):
-    saved = await selection(session, user, read.id)
+async def metadata_for(session, user, ids: list[int]):
+    if not ids:
+        return {}, {}
+    selections = await session.scalars(
+        select(SavedArticle)
+        .options(
+            joinedload(SavedArticle.content).load_only(
+                ArticleContent.id, ArticleContent.title, ArticleContent.image_url, ArticleContent.text
+            )
+        )
+        .where(SavedArticle.user_id == user.id, SavedArticle.episode_id.in_(ids))
+    )
+    documents = await session.execute(
+        select(PDFDocument.episode_id, PDFDocument.id, PDFDocument.status, PDFDocument.source_url).where(
+            PDFDocument.user_id == user.id, PDFDocument.episode_id.in_(ids)
+        )
+    )
+    return {row.episode_id: row for row in selections}, {row.episode_id: row for row in documents}
+
+
+def decorate(read, saved, document):
     if saved is not None:
         read.saved_at = (
             saved.saved_at.replace(tzinfo=UTC) if saved.saved_at and saved.saved_at.tzinfo is None else saved.saved_at
@@ -443,9 +462,6 @@ async def decorate(session, user, read):
             read.has_text = False
         if read.image_url is None and read.audio_url is None:
             read.image_url = secure_url(favicon_url(read.link))
-    document = await session.scalar(
-        select(PDFDocument).where(PDFDocument.episode_id == read.id, PDFDocument.user_id == user.id)
-    )
     if document:
         read.document_id = document.id
         read.document_status = document.status

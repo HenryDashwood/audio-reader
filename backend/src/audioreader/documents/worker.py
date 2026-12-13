@@ -122,7 +122,7 @@ async def step(maker) -> bool:
             else "PDF preparation could not finish. Retry from Saved."
         )
         temporary = not submitting and not expired
-    except Exception:
+    except Exception:  # noqa: BLE001 - unconfirmed submission must fail safely rather than double-submit
         error = (
             "Submission could not be confirmed. Retrying may process the PDF twice."
             if submitting
@@ -239,13 +239,14 @@ async def cleanup(maker) -> None:
 
 async def run(maker) -> None:
     while True:
+        worked = False
         try:
             if settings.datalab_api_key:
-                await step(maker)
+                worked = await step(maker)
                 await cleanup(maker)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - background worker loop must survive transient errors to retry
             # No exception payloads: HTTP/SQL exceptions may contain private input.
             logger.warning("PDF worker step failed; durable work will be retried")
-        await asyncio.sleep(3)
+        await service.idle.wait(worked)

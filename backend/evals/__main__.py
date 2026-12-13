@@ -15,6 +15,7 @@ import logging
 import sys
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 from audioreader.commands.intents import Speaker
 from audioreader.config import settings
@@ -188,8 +189,7 @@ async def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.audio_results:
-        with open(args.audio_results) as handle:
-            recordings = json.load(handle)
+        recordings = json.loads(await asyncio.to_thread(Path(args.audio_results).read_text))
         by_id = {case.id: case for case in selected}
         selected = tuple(
             replace(by_id[item["id"]], id=f"{item['id']}@{item['recognizer']}", said=item["transcript"])
@@ -220,8 +220,7 @@ async def main(argv: list[str] | None = None) -> int:
     print_report(report, selected, colour)
 
     if args.json:
-        with open(args.json, "w") as handle:
-            handle.write(as_json(report))
+        await asyncio.to_thread(Path(args.json).write_text, as_json(report))
         print(f"  written to {args.json}")
 
     # Non-zero when something is wrong, so this can gate a release later. A

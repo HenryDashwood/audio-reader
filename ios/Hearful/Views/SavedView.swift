@@ -71,12 +71,35 @@ final class SavedLibrary: ObservableObject {
         downloads[DownloadKey(episode)] ?? .waiting
     }
 
-    private func refreshAvailability() {
+    private var availabilityIndex = ArticleAvailabilityIndex()
+    private var lastRefresh: (account: CaptureInbox.Account, time: ContinuousClock.Instant)?
+    private var changeRevision = 0
+
+    func invalidateRefresh() {
+        changeRevision += 1
+        lastRefresh = nil
+    }
+
+    func refreshIfNeeded() async {
+        guard let account = currentAccount else { return }
+        if let lastRefresh, lastRefresh.account == account, lastRefresh.time.duration(to: .now) < .seconds(30),
+           error == nil, inbox.pending(for: account).isEmpty,
+           PDFUploadInbox(directory: inbox.directory).pending(for: account).isEmpty {
+            return
+        }
+        await load()
+    }
+
+    private func refreshAvailability() async {
+        let generation = self.generation
+        let snapshot = episodes
+        let available = await availabilityIndex.available(in: cache, episodes: snapshot)
+        guard generation == self.generation, !Task.isCancelled else { return }
         var states = downloads
-        for episode in episodes {
+        for episode in snapshot {
             let key = DownloadKey(episode)
             guard states[key] != .downloading else { continue }
-            if cache.article(episodeID: episode.id, contentID: episode.contentID) != nil {
+            if available.contains(episode.id) {
                 states[key] = .available
             } else if states[key] == .available || states[key] == nil { states[key] = .waiting }
         }
@@ -115,7 +138,8 @@ final class SavedLibrary: ObservableObject {
         if let local = cache.load([Episode].self, for: .savedArticles) {
             episodes = OfflineLibraryActions.shared.overlay(local)
         }
-        refreshAvailability()
+        await refreshAvailability()
+        guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
         pending = inbox.pending(for: account)
         let pdfInbox = PDFUploadInbox(directory: inbox.directory)
         pendingPDFs = pdfInbox.pending(for: account)
@@ -132,10 +156,13 @@ final class SavedLibrary: ObservableObject {
         // Library display and preparation are independent of pending uploads.
         // A slow or bad capture must not hide everything already saved.
         do {
+            let revision = changeRevision
             let loaded = try await api.savedArticles()
             guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
             episodes = OfflineLibraryActions.shared.overlay(loaded)
-            refreshAvailability()
+            await refreshAvailability()
+            guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
+            if revision == changeRevision { lastRefresh = (account, .now) }
             for episode in loaded { invalidateReplacedPlayback(episode) }
             cache.save(episodes, for: .savedArticles)
         } catch {
@@ -395,6 +422,8 @@ final class SavedLibrary: ObservableObject {
 
     func clear() {
         generation += 1
+        lastRefresh = nil
+        availabilityIndex = ArticleAvailabilityIndex()
         schedule.reset()
         loading = false
         replacing = false
@@ -511,8 +540,8 @@ struct SavedView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         EpisodeRow(
                             episode: episode, progress: player.listeningProgress(for: episode),
-                            isCurrent: player.currentEpisode?.id == episode.id,
-                            play: { player.playReportingFailure(episode) }
+                            player: player,
+                            isSavedList: true
                         )
                         .contentShape(Rectangle()).onTapGesture { openEpisode = episode }
                         if (episode.hasText == true || episode.contentID != nil),
@@ -657,7 +686,7 @@ struct SavedView: View {
         }
         .task {
             await pdfAccess.refresh()
-            await model.load()
+            await model.refreshIfNeeded()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 if model.episodes.contains(where: \.preparingPDF) { await model.load() }
@@ -674,7 +703,7 @@ struct SavedView: View {
             OfflineCache.shared.save(model.episodes, for: .savedArticles)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await pdfAccess.refresh(); await model.load() } }
+            if phase == .active { Task { await pdfAccess.refresh() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .hearfulSavedChanged)) { _ in
             Task { await pdfAccess.refresh(); await model.load() }

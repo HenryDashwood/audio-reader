@@ -105,8 +105,8 @@ struct DownloadsView: View {
             EpisodeRow(
                 episode: record.episode,
                 progress: player.listeningProgress(for: record.episode),
-                isCurrent: player.currentEpisode?.id == record.id,
-                play: record.status == .downloaded ? { player.playReportingFailure(record.episode) } : nil
+                player: player,
+                canPlay: record.status == .downloaded
             )
             Text(details(record))
                 .font(.caption)

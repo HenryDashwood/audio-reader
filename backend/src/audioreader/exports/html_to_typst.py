@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 # lxml supplies etree as a native extension without Python typing stubs.
-import lxml.etree as etree  # ty: ignore[unresolved-import]
+import lxml.etree as etree  # ty: ignore[unresolved-import] -- lxml.etree is a compiled extension without stubs.
 from lxml import html
 
 

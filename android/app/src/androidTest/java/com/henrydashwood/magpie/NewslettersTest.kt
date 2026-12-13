@@ -101,6 +101,8 @@ class NewslettersTest {
     @Test fun followUpdatesLatestAndBlockingRequiresConfirmation() {
         // Waiting senders are listed in Latest only, as on iOS.
         compose.onNodeWithText("Latest").performClick()
+        compose.onNodeWithContentDescription("Follow Morning news").assertDoesNotExist()
+        compose.onNodeWithText("2 newsletters to review").performClick()
         compose.onNodeWithTag("story-list").performScrollToNode(hasContentDescription("Follow Morning news"))
         compose.onNodeWithContentDescription("Follow Morning news").performClick()
         compose.waitUntil(10_000) { api.approved && library.state.value.latestIds.isNotEmpty() }
@@ -195,6 +197,8 @@ class NewslettersTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { MagpieTheme(darkTheme = true) { MagpieApp(model) } }
         } }
         compose.onNodeWithText("Latest").performClick()
+        compose.onNodeWithContentDescription("Follow Morning news").assertDoesNotExist()
+        compose.onNodeWithText("2 newsletters to review").performClick()
         compose.onNodeWithTag("story-list").performScrollToNode(hasContentDescription("Follow Morning news"))
         compose.onNodeWithContentDescription("Follow Morning news").assertIsDisplayed()
         capture("newsletter-senders-large-dark")

@@ -84,15 +84,12 @@ def configure(service_name: str) -> None:
     # feed fetching, article extraction and the calls to Apple.
     logfire.instrument_httpx()
 
-    # Imported here rather than at module scope: importing `db` builds the
-    # engine, and that should stay a consequence of using the database rather
-    # than of configuring telemetry.
-    from audioreader import db
+    # Workers poll even when idle. Trace each checkout and statement only
+    # during a database investigation.
+    if settings.telemetry_sqlalchemy:
+        from audioreader import db
 
-    # The async engine's synchronous core is what the instrumentation hooks
-    # into. asyncpg is deliberately left alone — instrumenting it too would
-    # wrap every statement in a second, near-identical span.
-    logfire.instrument_sqlalchemy(engine=db.engine.sync_engine)
+        logfire.instrument_sqlalchemy(engine=db.engine.sync_engine)
 
     # Process and host CPU/memory. Cheap, and the only thing that would show a
     # slow leak as a shape rather than as an eventual restart.

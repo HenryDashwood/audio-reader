@@ -655,3 +655,29 @@ def test_short_paywall_interstitial_is_not_a_readable_article():
         browser=True,
     )
     assert html == ""
+
+
+async def test_saved_metadata_queries_are_constant(session, user, client):
+    from sqlalchemy import event
+
+    statements = []
+
+    def count(_conn, _cursor, statement, *_args):
+        if statement.startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(session.get_bind(), "before_cursor_execute", count)
+    counts = []
+    for size in (1, 149):
+        for i in range(size):
+            episode = Episode(title=f"Item {size}-{i}", guid=f"{size}-{i}", link=f"https://example.test/{size}/{i}")
+            session.add(episode)
+            await session.flush()
+            session.add(SavedArticle(user_id=user.id, episode_id=episode.id, saved_at=utcnow()))
+        await session.commit()
+        statements.clear()
+        result = await client.get("/saved")
+        assert len(result.json()) == (1 if size == 1 else 150)
+        counts.append(len(statements))
+    assert counts[1] <= counts[0] + 1
+    assert counts[1] <= 11

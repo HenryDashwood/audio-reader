@@ -22,6 +22,7 @@ class PreviewStore(context: Context) {
         check(preferences.edit().putStringSet("latest_dismissed", dismissed).commit()) { "Latest could not be cleared on this device. Please try again." }
         return dismissed
     }
+    // KTX edit(commit = true) discards the boolean result; sample filing must verify disk commit.
     @SuppressLint("UseKtx")
     fun fileSample(id: String, action: ItemFilingAction) {
         val edit = preferences.edit()

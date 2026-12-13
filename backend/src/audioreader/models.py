@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from audioreader.text import search_key
+from audioreader.text import search_key, strip_html
 
 # Deterministic constraint names so Alembic autogenerate produces stable,
 # reviewable diffs instead of Postgres-invented names.
@@ -161,6 +161,7 @@ class Episode(Base):
     # phrase can be matched against a back catalogue that a recency window
     # never reaches. Written once at ingest: SQL has no portable way to strip
     # accents, and this runs on every spoken command. See text.search_key.
+    group_text_length: Mapped[int | None]
     search_text: Mapped[str | None] = mapped_column(Text)
     audio_url: Mapped[str | None]
     duration_seconds: Mapped[int | None]
@@ -435,6 +436,7 @@ def _fill_search_text(_mapper, _connection, episode: Episode) -> None:
     the spoken search cannot see. An episode missing from that index is an
     episode she can never ask for by name.
     """
+    episode.group_text_length = len(strip_html(episode.content_html or episode.description))
     episode.search_text = search_key(episode.title, episode.description)
 
 

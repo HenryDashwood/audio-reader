@@ -123,10 +123,17 @@ struct ContentView: View {
             )
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await SavedLibrary.shared.load() } }
+            if phase == .active { Task { await SavedLibrary.shared.refreshIfNeeded() } }
+        }
+        // The Saved tab may be off screen when another view changes the library.
+        .onReceive(NotificationCenter.default.publisher(for: .hearfulSavedChanged)) { _ in
+            SavedLibrary.shared.invalidateRefresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .hearfulEpisodeFiled)) { _ in
+            SavedLibrary.shared.invalidateRefresh()
         }
         .task(id: auth.user?.id) {
-            if auth.user != nil { await SavedLibrary.shared.load() }
+            if auth.user != nil { await SavedLibrary.shared.refreshIfNeeded() }
         }
         .task {
             // The Ask Magpie intent may have run before this view existed.
@@ -258,7 +265,7 @@ struct MicToolbarButton: View {
         } label: {
             Image(systemName: "mic.fill")
         }
-        .accessibilityLabel("Ask for something to listen to")
+        .accessibilityLabel("Ask Magpie")
     }
 }
 

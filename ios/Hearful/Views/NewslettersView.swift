@@ -154,29 +154,19 @@ struct PendingNewslettersSection: View {
         if !model.pending.isEmpty {
             Section {
                 let scope = model.listScope
-                ForEach(model.pending) { item in
-                    PendingNewsletterRow(
-                        item: item,
-                        busy: model.busyID == item.id,
-                        follow: { Task { await model.approve(item, expectedScope: scope) } },
-                        block: { blocking = BlockConfirmation(sender: item, scope: scope) })
+                let count = model.pending.count
+                DisclosureGroup(count == 1 ? "1 newsletter to review" : "\(count) newsletters to review") {
+                    ForEach(model.pending) { item in
+                        PendingNewsletterRow(
+                            item: item,
+                            busy: model.busyID == item.id,
+                            follow: { Task { await model.approve(item, expectedScope: scope) } },
+                            block: { blocking = BlockConfirmation(sender: item, scope: scope) })
+                    }
                 }
                 if let message = model.errorMessage {
                     Text(message).font(.callout).foregroundStyle(.red)
                 }
-            } header: {
-                Text("Waiting for your answer")
-            } footer: {
-                // The plain list style used by Following renders footers at
-                // body size, larger than the rows they explain; Settings'
-                // grouped style makes them footnotes. Match that here.
-                Text(
-                    "These senders have written to your newsletter address. "
-                        + "Follow one to have what it sends read to you. "
-                        + "Block one and its messages are dropped from now on."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             }
             .confirmationDialog(
                 "Block this sender?",

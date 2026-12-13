@@ -54,6 +54,7 @@ struct ArticleView: View {
 
 private struct ArticleReaderView: View {
     private let originalEpisode: Episode
+    @State private var currentPlaybackID = PlaybackCoordinator.shared.currentEpisode?.id
     @State private var replacementEpisode: Episode?
     private var episode: Episode { replacementEpisode ?? originalEpisode }
     /// Hands the newly available length back to whichever list opened the
@@ -131,29 +132,17 @@ private struct ArticleReaderView: View {
         } message: {
             Text(linkSaveMessage ?? "")
         }
-        // Everything this page can do, in the corner it shares with the back
-        // button — so it all leaves and returns together when she scrolls,
-        // and the foot of the screen is left to the tab bar and whatever is
-        // playing. Ordered outwards from the page's own business: listening
-        // to it, leaving for it, sharing it, looking through it, then asking for
-        // something else entirely.
         .toolbar {
             // Native items keep every action available on iOS 26 as well as
             // newer runtimes, and provide the toolbar's standard hit targets.
             ToolbarItemGroup(placement: .topBarTrailing) {
-                ArticlePlaybackButton(episode: episode)
-                // A podcast episode's web page is rarely wanted, and the
-                // bar has no room for both: downloading takes its place,
-                // and the link stays reachable through Share.
+                if currentPlaybackID != episode.id {
+                    Button("Listen", systemImage: "play.fill") {
+                        PlaybackCoordinator.shared.playReportingFailure(episode)
+                    }
+                }
                 if episode.audioURL != nil {
                     DownloadButton(episode: episode)
-                } else if let link = episode.link {
-                    Link(destination: link) {
-                        Image(systemName: "safari")
-                            .frame(width: 24, height: 24)
-                    }
-                    .accessibilityLabel("Open the original")
-                    .accessibilityHint("Opens this page in your browser")
                 }
                 if episode.link != nil || episode.audioURL == nil {
                     ArticleShareButton(episode: episode, contentID: model.exportContentID,
@@ -184,6 +173,7 @@ private struct ArticleReaderView: View {
         .background(ArticleChrome(tracking: articleWebView?.scrollView))
         .navigationDestination(item: $openFeed) { PodcastPreviewView(podcast: $0) }
         .onReceive(PlaybackCoordinator.shared.$currentEpisode) { current in
+            currentPlaybackID = current?.id
             if episode.contentID == nil, let current, current.id == episode.id, current.contentID != nil {
                 replacementEpisode = current
             }
@@ -312,28 +302,6 @@ private struct ArticleReaderView: View {
     }
 }
 
-/// Keeps the playback clock's frequent updates inside the one control that
-/// needs them. The article and its web view do not redraw every time a podcast
-/// advances, which matters most while the reader is under a moving finger.
-private struct ArticlePlaybackButton: View {
-    let episode: Episode
-    @ObservedObject private var player = PlaybackCoordinator.shared
-
-    private var isPlayingThis: Bool {
-        player.currentEpisode?.id == episode.id && player.isPlaying
-    }
-
-    var body: some View {
-        Button {
-            if isPlayingThis { player.toggle() } else { player.playReportingFailure(episode) }
-        } label: {
-            Image(systemName: isPlayingThis ? "pause.fill" : "play.fill")
-                .frame(width: 24, height: 24)
-        }
-        .accessibilityLabel(isPlayingThis ? "Pause" : "Listen")
-        .accessibilityHint(isPlayingThis ? "Stops reading this aloud" : "Reads this aloud")
-    }
-}
 
 /// Where the reader's own controls should sit, and whether they should be
 /// there at all.

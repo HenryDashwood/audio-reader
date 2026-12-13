@@ -90,7 +90,7 @@ class PlayStoreScreenshots {
         capture("01-following")
 
         tab("Latest")
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("The Morning Ledger").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("1 newsletter to review").fetchSemanticsNodes().isNotEmpty() }
         capture("02-latest")
 
         tab("Following")

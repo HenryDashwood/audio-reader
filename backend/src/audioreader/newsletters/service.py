@@ -748,7 +748,7 @@ async def approve(session: AsyncSession, user: User, feed_id: int) -> Feed | Non
 
     try:
         await attach_companion(session, feed)
-    except Exception:  # noqa: BLE001
+    except Exception:  # Companion lookup is best-effort and must not block approval.
         logger.exception("could not look for a feed on the web for newsletter %s", feed_id)
         # The rollback expired everything loaded; the caller still reads the
         # feed, and following her was committed before the search began.

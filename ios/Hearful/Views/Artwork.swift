@@ -10,6 +10,7 @@ struct Artwork: View {
     let url: URL?
     var title: String = ""
     var size: CGFloat = 56
+    var neutralFallback = false
 
     var body: some View {
         AsyncImage(url: url) { phase in
@@ -17,7 +18,11 @@ struct Artwork: View {
             case .success(let image):
                 image.resizable().scaledToFill()
             default:
-                Monogram(title: title, size: size)
+                if neutralFallback {
+                    Color.secondary.opacity(0.1).overlay(Image(systemName: "doc.text").foregroundStyle(.secondary))
+                } else {
+                    Monogram(title: title, size: size)
+                }
             }
         }
         .frame(width: size, height: size)

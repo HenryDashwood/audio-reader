@@ -51,6 +51,20 @@ nonisolated struct ArticleProgressReport: Codable, Equatable, Sendable {
     }
 }
 
+nonisolated struct ArticlePlayback: Decodable, Sendable {
+    let episode: Episode
+    let progress: ArticleProgressState
+
+    func validatedCopy(_ cached: EpisodeText) -> EpisodeText? {
+        guard episode.id == cached.episodeID, episode.contentID == cached.contentID,
+              progress.contentID == cached.contentID, progress.isValid,
+              progress.textVersion == ArticleScript.textVersion(cached.text) else { return nil }
+        var copy = cached
+        copy.articleProgress = progress
+        return copy
+    }
+}
+
 nonisolated struct ArticleProgressReceipt: Decodable, Sendable {
     let episode: Episode
     let progress: ArticleProgressState

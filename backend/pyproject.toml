@@ -61,7 +61,7 @@ line-length = 119
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "BLE", "ASYNC", "RUF100"]
 
 [tool.ruff.lint.isort]
 # `evals` lives beside the package rather than inside it, so say so explicitly

@@ -3,7 +3,11 @@ package com.henrydashwood.magpie.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -75,13 +79,23 @@ fun NewsletterAddressActions(address: String, valid: () -> Boolean) {
     }
 }
 
-fun LazyListScope.pendingNewsletters(model: MagpieModel, state: NewsletterState) {
+fun LazyListScope.pendingNewsletters(model: MagpieModel, state: NewsletterState, expanded: Boolean, toggle: () -> Unit) {
     if (state.pending.isNotEmpty()) {
-        item("newsletter-heading") { Text("Waiting for your answer", Modifier.padding(16.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
-        items(state.pending, key = { "newsletter:${it.id}" }) { sender ->
+        item("newsletter-heading") {
+            val count = state.pending.size
+            ListItem(
+                headlineContent = { Text(if (count == 1) "1 newsletter to review" else "$count newsletters to review") },
+                trailingContent = { Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) },
+                modifier = Modifier.fillMaxWidth().clickable(onClick = toggle).semantics {
+                    heading()
+                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                },
+            )
+            HorizontalDivider()
+        }
+        if (expanded) items(state.pending, key = { "newsletter:${it.id}" }) { sender ->
             PendingNewsletterRow(sender, state.busyId != null, { model.newsletters.approve(sender) }, { model.newsletters.block(sender) })
         }
-        item("newsletter-explanation") { Text("Follow a sender to put its messages in Latest and receive what comes next. Blocking deletes its messages and drops future emails.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall) }
     }
     state.pendingError?.let { message -> item("newsletter-error") {
         Column(Modifier.padding(16.dp)) {

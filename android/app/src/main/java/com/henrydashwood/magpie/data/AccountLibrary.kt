@@ -2,6 +2,7 @@ package com.henrydashwood.magpie.data
 
 import com.henrydashwood.magpie.auth.AccountFailure
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,10 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
     private var revision = 0
     private var searchVersion = 0
     private val writes = Mutex()
+    private val refreshes = Mutex()
+    // A delayed list must not rewind a fresh playback lookup or an acknowledged
+    // progress write. Keep accepting unrelated rows from the same refresh.
+    private var refreshedPlayback: MutableSet<String>? = null
     private val cacheWrites = Mutex()
     private var progressMutation = 0
     private val mutable = MutableStateFlow(if (initiallySignedIn) LibraryState(live = true, loading = true) else preview())
@@ -189,29 +194,71 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
 
     suspend fun refresh() {
         val (current, version) = credentials()
-        writes.withLock {
+        refreshes.withLock {
             check(version)
             mutable.value = state.value.copy(loading = true, error = null)
             try {
                 val owner = state.value.owner ?: digest(server + ":" + api.userId(current))
                 check(version)
                 identityStore?.remember(digest(server + ":" + current), owner)
-                check(version)
-                if (state.value.owner == null) { restoreCache(owner, version); overlayProgress(owner, version, false) }
-                mutable.value = state.value.copy(owner = owner)
-                val result = coroutineScope {
+                val baseline = writes.withLock {
+                    check(version)
+                    if (state.value.owner == null) {
+                        restoreCache(owner, version)
+                        overlayProgress(owner, version, false)
+                    }
+                    mutable.value = state.value.copy(owner = owner, loading = true)
+                    refreshedPlayback = mutableSetOf()
+                    progressMutation to state.value.catalogRevision
+                }
+                // Never publish a pre-filing snapshot over an acknowledged write.
+                fun unchanged() = baseline.first == progressMutation && baseline.second == state.value.catalogRevision
+                coroutineScope {
                     val feeds = async { api.feeds(current) }
-                    val latest = async { api.latest(current) }
-                    val saved = async { api.saved(current) }
-                    Triple(feeds.await(), latest.await(), saved.await())
+                    var savedPublished = false
+                    // Source IDs depend on the feed mapping. Once it arrives, either
+                    // list can be displayed without waiting for the other.
+                    val sources = launch {
+                        val rows = feeds.await()
+                        writes.withLock {
+                            check(version)
+                            if (unchanged()) mutable.value = state.value.copy(feeds = rows)
+                        }
+                    }
+                    suspend fun publish(saved: Boolean) {
+                        val rows = try { if (saved) api.saved(current) else api.latest(current) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (failure: Exception) {
+                            check(version)
+                            mutable.value = state.value.copy(error = message(failure))
+                            return
+                        }
+                        sources.join()
+                        writes.withLock {
+                            check(version)
+                            if (!unchanged()) return@withLock
+                            val before = state.value
+                            val items = rows.map { it.item(before) }
+                            val protected = refreshedPlayback.orEmpty()
+                            val finished = before.items.filter { it.id in protected && (it.completed || it.dismissed) }
+                                .mapTo(mutableSetOf()) { it.id }
+                            val ids = items.map { it.id }.filter { saved || it !in finished }
+                            // A saved selection wins over a duplicate Latest row in either arrival order.
+                            val incoming = items.filterNot {
+                                it.id in protected || (!saved && savedPublished && it.id in before.savedIds)
+                            }
+                            mutable.value = before.copy(items = merge(before.items, incoming),
+                                latestIds = if (saved) before.latestIds else ids,
+                                savedIds = if (saved) ids else before.savedIds)
+                            if (saved) savedPublished = true
+                            overlayProgress(owner, version, true)
+                        }
+                    }
+                    launch { publish(false) }
+                    launch { publish(true) }
                 }
                 check(version)
-                val next = state.value.copy(owner = owner, feeds = result.first)
-                val latest = result.second.map { it.item(next) }
-                val saved = result.third.map { it.item(next) }
-                mutable.value = next.copy(items = merge(next.items, latest + saved), latestIds = latest.map { it.id },
-                    savedIds = saved.map { it.id }, loading = false)
-                overlayProgress(owner, version, true)
+                mutable.value = state.value.copy(loading = false)
                 checkpoint(version)
             } catch (cancelled: CancellationException) {
                 // A cancelled reconciliation must not leave future assistant
@@ -221,6 +268,8 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
             } catch (failure: Exception) {
                 check(version)
                 mutable.value = state.value.copy(loading = false, error = message(failure))
+            } finally {
+                refreshedPlayback = null
             }
         }
     }
@@ -323,12 +372,18 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
         return try {
             // Explicit playback resolves the account's current selection/bookmark even
             // when its text is already cached. A running player's baseline stays fixed.
+            val playback = if (refreshProgress && cached.textLoaded)
+                (api as ArticleProgressApi).articlePlayback(current, checkNotNull(item.episodeId)) else null
+            check(version)
             if (refreshProgress) {
-                val row = api.episode(current, checkNotNull(item.episodeId))
+                val row = playback?.episode ?: api.episode(current, checkNotNull(item.episodeId))
                 check(version)
                 item = merge(listOf(item), listOf(row.item(state.value))).single()
             }
-            val text = api.text(current, checkNotNull(item.episodeId), item.contentId)
+            val text = if (playback != null && cached.contentId == playback.progress.contentId &&
+                cached.contentVersion == playback.progress.textVersion && digest(cached.text) == playback.progress.textVersion) {
+                RemoteText(playback.episode.id, cached.contentId, cached.text, cached.html, item.wordCount, playback.progress)
+            } else api.text(current, checkNotNull(item.episodeId), item.contentId)
             check(version)
             require(text.episodeId == item.episodeId && (item.contentId == null || text.contentId == item.contentId)) {
                 "The article version changed. Refresh your library and try again."
@@ -345,6 +400,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
                 if (mutation != progressMutation || now == null || now.contentId != cached.contentId || now.articleBookmark != cached.articleBookmark ||
                     now.completed != cached.completed || now.dismissed != cached.dismissed)
                     throw CancellationException("Article changed")
+                if (refreshProgress) refreshedPlayback?.add(id)
                 mutable.value = state.value.copy(items = merge(state.value.items, listOf(loaded)))
                 overlayArticleProgress(checkNotNull(state.value.owner), version, true)
                 checkpoint(version)
@@ -571,6 +627,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
         }
     }
     private suspend fun acceptSaved(row: RemoteEpisode): LibraryItem {
+        progressMutation++
         // A search started before replacement must not restore the old selection.
         searchVersion++
         val added = row.item(state.value)
@@ -784,6 +841,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
             check(version)
             if (mutation == progressMutation && state.value.items.firstOrNull { it.episodeId == row.id }?.articleProgress?.revision == observed?.articleProgress?.revision) {
                 val item = row.item(state.value)
+                refreshedPlayback?.add(item.id)
                 val merged = merge(state.value.items, listOf(item)).map {
                     if (it.id == item.id && it.contentVersion == progress.textVersion && it.contentId == progress.contentId)
                         it.copy(articleProgress = progress, articleBookmark = progress.bookmark) else it
@@ -825,6 +883,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
             check(version)
             if (mutation == progressMutation && state.value.items.firstOrNull { it.episodeId == row.id }?.progressRevision == observed?.progressRevision) {
                 val item = row.item(state.value)
+                refreshedPlayback?.add(item.id)
                 mutable.value = state.value.copy(items = merge(state.value.items, listOf(item)),
                     latestIds = if (item.completed || item.dismissed) state.value.latestIds - item.id else state.value.latestIds)
                 overlayProgress(owner, version, true)
@@ -838,6 +897,7 @@ class AccountLibrary(private val api: LibraryApi, private val server: String, in
         require(item.kind == ContentKind.Podcast && state.value.items.any { it.id == item.id })
         api.position(current, checkNotNull(item.episodeId), seconds, completed)
         check(version)
+        refreshedPlayback?.add(item.id)
         mutable.value = state.value.copy(items = state.value.items.map {
             if (it.id == item.id) it.copy(remotePositionMs = if (completed) 0 else (seconds * 1000).toLong(), completed = completed || it.completed) else it
         })

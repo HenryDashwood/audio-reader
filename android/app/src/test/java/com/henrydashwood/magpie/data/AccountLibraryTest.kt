@@ -59,6 +59,25 @@ class AccountLibraryTest {
         assertNull(exported)
         assertTrue(exporting.isCancelled)
     }
+    @Test fun latestAppearsWhileSavedIsStillInFlight() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val base = Api()
+        val api = object : LibraryApi by base {
+            override suspend fun saved(token: String): List<RemoteEpisode> {
+                gate.await()
+                return base.saved(token)
+            }
+        }
+        val library = AccountLibrary(api, "https://test.invalid")
+        val loading = launch { library.changeSession("alice") }
+        runCurrent()
+        assertEquals(1, library.state.value.latestIds.size)
+        assertTrue(library.state.value.savedIds.isEmpty())
+        gate.complete(Unit)
+        loading.join()
+        assertEquals(1, library.state.value.savedIds.size)
+    }
+
     @Test fun cancelledRefreshKeepsExistingDataAndReleasesLoadingState() = runTest {
         val api = Api()
         val library = AccountLibrary(api, "https://voice.invalid")

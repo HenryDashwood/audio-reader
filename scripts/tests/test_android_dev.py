@@ -55,9 +55,7 @@ fi
     )
 
     def run(target, **overrides):
-        overrides.setdefault(
-            "MAGPIE_RELEASE_PROPERTIES", str(tmp_path / "no-release.properties")
-        )
+        overrides.setdefault("MAGPIE_RELEASE_PROPERTIES", str(tmp_path / "no-release.properties"))
         env = {
             key: value
             for key, value in os.environ.items()
@@ -99,21 +97,15 @@ def test_missing_or_ambiguous_emulator_never_installs(android_runner, devices):
 def test_connected_phone_is_ignored_and_selected_emulator_reaches_gradle(
     android_runner,
 ):
-    result, calls = android_runner(
-        "android-test", DEVICES="pixel-physical device\nemulator-5556 device"
-    )
+    result, calls = android_runner("android-test", DEVICES="pixel-physical device\nemulator-5556 device")
     assert result.returncode == 0, result.stderr
     assert "gradle serial=emulator-5556" in calls
     assert "arg=connectedDebugAndroidTest" in calls
 
 
-@pytest.mark.parametrize(
-    "overrides", [{"DEVICE_STATE": "offline"}, {"BOOT_COMPLETED": "0"}]
-)
+@pytest.mark.parametrize("overrides", [{"DEVICE_STATE": "offline"}, {"BOOT_COMPLETED": "0"}])
 def test_unready_emulator_never_installs(android_runner, overrides):
-    result, calls = android_runner(
-        "android-run", ANDROID_SERIAL="emulator-5554", **overrides
-    )
+    result, calls = android_runner("android-run", ANDROID_SERIAL="emulator-5554", **overrides)
     assert result.returncode != 0
     assert "gradle" not in calls
     assert "install" not in calls
@@ -126,12 +118,8 @@ def test_unready_emulator_never_installs(android_runner, overrides):
         "mCurrentFocus=Window{1 u0 Application Error: com.example.app}",
     ],
 )
-def test_error_dialog_blocks_tests_before_gradle_without_erasing_data(
-    android_runner, window
-):
-    result, calls = android_runner(
-        "android-test", ANDROID_SERIAL="emulator-5556", WINDOW_DUMP=window
-    )
+def test_error_dialog_blocks_tests_before_gradle_without_erasing_data(android_runner, window):
+    result, calls = android_runner("android-test", ANDROID_SERIAL="emulator-5556", WINDOW_DUMP=window)
     assert result.returncode != 0
     assert "error dialog is covering" in result.stderr
     if "com.android.systemui" in window:
@@ -157,16 +145,16 @@ def test_historical_anr_does_not_block_a_healthy_focused_window(android_runner):
     result, calls = android_runner(
         "android-test",
         ANDROID_SERIAL="emulator-5556",
-        WINDOW_DUMP="Last ANR: Application Not Responding: com.android.systemui\nmCurrentFocus=Window{1 u0 com.example.app}",
+        WINDOW_DUMP=(
+            "Last ANR: Application Not Responding: com.android.systemui\nmCurrentFocus=Window{1 u0 com.example.app}"
+        ),
     )
     assert result.returncode == 0, result.stderr
     assert "arg=connectedDebugAndroidTest" in calls
 
 
 def test_unreadable_window_state_stops_before_running_tests(android_runner):
-    result, calls = android_runner(
-        "android-test", ANDROID_SERIAL="emulator-5556", WINDOW_DUMP=""
-    )
+    result, calls = android_runner("android-test", ANDROID_SERIAL="emulator-5556", WINDOW_DUMP="")
     assert result.returncode != 0
     assert "Could not inspect emulator window focus" in result.stderr
     assert "gradle" not in calls
@@ -195,10 +183,7 @@ def test_instrumentation_filter_and_serial_reach_gradle(android_runner):
     )
     assert result.returncode == 0, result.stderr
     assert "gradle serial=emulator-5556" in calls
-    assert (
-        "arg=-Pandroid.testInstrumentationRunnerArguments.class="
-        "com.example.NavigationTest#opensReader\n"
-    ) in calls
+    assert ("arg=-Pandroid.testInstrumentationRunnerArguments.class=com.example.NavigationTest#opensReader\n") in calls
 
 
 def test_full_gate_ignores_test_filter_and_builds_instrumentation_apk(android_runner):
@@ -222,9 +207,7 @@ def test_full_gate_ignores_test_filter_and_builds_instrumentation_apk(android_ru
         ("android-release", [":app:assembleRelease", ":app:bundleRelease"]),
     ],
 )
-def test_release_commands_build_without_installing_or_contacting_a_device(
-    android_runner, target, tasks
-):
+def test_release_commands_build_without_installing_or_contacting_a_device(android_runner, target, tasks):
     result, calls = android_runner(target, DEVICES="pixel-physical device")
     assert result.returncode == 0
     assert "adb " not in calls
@@ -232,9 +215,7 @@ def test_release_commands_build_without_installing_or_contacting_a_device(
         assert f"arg={task}\n" in calls
 
 
-@pytest.mark.parametrize(
-    "target", ["android-phone", "android-phone-screenshot", "android-phone-logs"]
-)
+@pytest.mark.parametrize("target", ["android-phone", "android-phone-screenshot", "android-phone-logs"])
 def test_phone_commands_reject_an_explicit_emulator(android_runner, target):
     result, calls = android_runner(target, ANDROID_SERIAL="emulator-5554")
     assert result.returncode != 0
@@ -250,9 +231,7 @@ def test_phone_commands_reject_an_explicit_emulator(android_runner, target):
         ("pixel-physical unauthorized", "Allow USB debugging"),
     ],
 )
-def test_missing_ambiguous_or_unauthorised_phone_never_installs(
-    android_runner, devices, message
-):
+def test_missing_ambiguous_or_unauthorised_phone_never_installs(android_runner, devices, message):
     result, calls = android_runner("android-phone", DEVICES=devices)
     assert result.returncode != 0
     assert message in result.stderr
@@ -290,17 +269,13 @@ def test_phone_backend_choice_reaches_gradle(android_runner, target, server):
 
 
 def test_phone_screenshot_is_saved_from_the_phone(android_runner):
-    result, calls = android_runner(
-        "android-phone-screenshot", DEVICES="pixel-physical device"
-    )
+    result, calls = android_runner("android-phone-screenshot", DEVICES="pixel-physical device")
     assert result.returncode == 0, result.stderr
     assert "screen-pixel-physical-" in result.stdout
     assert "adb -s pixel-physical exec-out screencap -p" in calls
 
 
-def test_release_signing_values_reach_gradle_from_the_private_properties_file(
-    android_runner, tmp_path
-):
+def test_release_signing_values_reach_gradle_from_the_private_properties_file(android_runner, tmp_path):
     properties = tmp_path / "gradle.properties"
     properties.write_text(
         "# private\n"
@@ -309,26 +284,20 @@ def test_release_signing_values_reach_gradle_from_the_private_properties_file(
         "MAGPIE_RELEASE_STORE_PASSWORD=pa=ss word\r\n"
         "MAGPIE_RELEASE_OAUTH_SHA1=AB:CD"
     )
-    result, calls = android_runner(
-        "android-release-check", MAGPIE_RELEASE_PROPERTIES=str(properties)
-    )
+    result, calls = android_runner("android-release-check", MAGPIE_RELEASE_PROPERTIES=str(properties))
     assert result.returncode == 0
     assert "env=ORG_GRADLE_PROJECT_MAGPIE_RELEASE_KEY_ALIAS=magpie-upload\n" in calls
     assert "env=ORG_GRADLE_PROJECT_MAGPIE_RELEASE_STORE_PASSWORD=pa=ss word\n" in calls
     assert "env=ORG_GRADLE_PROJECT_MAGPIE_RELEASE_OAUTH_SHA1=AB:CD\n" in calls
     assert "jvmargs" not in calls
     # Secrets travel in the environment, never as visible command-line arguments.
-    assert "pa=ss" not in "".join(
-        line for line in calls.splitlines(True) if line.startswith("arg=")
-    )
+    assert "pa=ss" not in "".join(line for line in calls.splitlines(True) if line.startswith("arg="))
 
 
 def test_debug_commands_do_not_load_release_signing_values(android_runner, tmp_path):
     properties = tmp_path / "gradle.properties"
     properties.write_text("MAGPIE_RELEASE_STORE_PASSWORD=secret\n")
-    result, calls = android_runner(
-        "android-build", MAGPIE_RELEASE_PROPERTIES=str(properties)
-    )
+    result, calls = android_runner("android-build", MAGPIE_RELEASE_PROPERTIES=str(properties))
     assert result.returncode == 0
     assert "secret" not in calls
 
@@ -340,11 +309,7 @@ def test_debug_commands_do_not_load_release_signing_values(android_runner, tmp_p
         ({"TEST_COUNT": "0"}, "No instrumentation tests ran"),
     ],
 )
-def test_instrumentation_without_results_fails_even_when_gradle_succeeds(
-    android_runner, overrides, message
-):
-    result, _ = android_runner(
-        "android-test", ANDROID_SERIAL="emulator-5556", **overrides
-    )
+def test_instrumentation_without_results_fails_even_when_gradle_succeeds(android_runner, overrides, message):
+    result, _ = android_runner("android-test", ANDROID_SERIAL="emulator-5556", **overrides)
     assert result.returncode != 0
     assert message in result.stderr

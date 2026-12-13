@@ -357,9 +357,12 @@ class ArticleProgressUpdate(BaseModel):
     completed: bool = False
 
 
-class ArticleProgressRead(BaseModel):
+class ArticlePlaybackRead(BaseModel):
     episode: EpisodeRead
     progress: ArticleProgressState
+
+
+class ArticleProgressRead(ArticlePlaybackRead):
     accepted_revision: str
 
 

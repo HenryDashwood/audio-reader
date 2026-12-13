@@ -22,7 +22,7 @@ fun ClearLatestButton(model: MagpieModel) {
         if (confirmingSession == session) confirmingSession = null
     }
     if (confirmingSession == session) AlertDialog(onDismissRequest = ::dismissConfirmation, title = { Text("Clear Latest?") },
-        text = { Text("This removes all current items from Latest without marking them as played. New episodes will still appear.") },
+        text = { Text("This removes all current items from Latest without marking them as played. New items will still appear.") },
         confirmButton = { TextButton(onClick = {
             if (confirmingSession == session) {
                 dismissConfirmation()

@@ -614,7 +614,7 @@ in the subject.
 
 Traces, logs and metrics go to [Logfire](https://logfire-eu.pydantic.dev)
 (the EU instance — a token issued for one region is rejected by the other).
-`src/audioreader/telemetry.py` sets it up; FastAPI, httpx and SQLAlchemy are
+`src/audioreader/telemetry.py` sets it up; FastAPI and httpx are
 instrumented, and the existing `logging` calls are forwarded rather than
 rewritten, so they still reach stdout and Railway's log view as well.
 
@@ -626,6 +626,10 @@ rewritten, so they still reach stdout and Railway's log view as well.
 - `AUDIOREADER_ENVIRONMENT` — the label telemetry is filed under. Railway's own
   `RAILWAY_ENVIRONMENT_NAME` is read as a fallback, so a deploy says
   `production` on its own; locally it stays `development`.
+- `AUDIOREADER_TELEMETRY_SQLALCHEMY` enables database connection and query
+  spans (default false). Enable temporarily when investigating database
+  performance and restart the service after changing it. Background workers
+  generate these spans even when idle.
 - `AUDIOREADER_TELEMETRY_TRANSCRIPTS` — whether her spoken words are attached
   to the telemetry for a command (default true, see below).
 

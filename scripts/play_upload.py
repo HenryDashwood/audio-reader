@@ -65,8 +65,9 @@ class Failure(Exception):
     """Something went wrong that a human needs to look at."""
 
 
-def service_account(environ: Mapping[str, str], properties: Path = GRADLE_PROPERTIES,
-                    default: Path = DEFAULT_KEY) -> dict:
+def service_account(
+    environ: Mapping[str, str], properties: Path = GRADLE_PROPERTIES, default: Path = DEFAULT_KEY
+) -> dict:
     """The service-account key, from the first place that has one."""
     if environ.get("MAGPIE_PLAY_SERVICE_ACCOUNT_JSON"):
         return _key(json.loads(environ["MAGPIE_PLAY_SERVICE_ACCOUNT_JSON"]), "MAGPIE_PLAY_SERVICE_ACCOUNT_JSON")
@@ -119,8 +120,9 @@ def release_notes(directory: Path = NOTES) -> list[dict]:
     return notes
 
 
-def release(version_code: int, version_name: str | None, notes: list[dict], *, draft: bool,
-            rollout: float | None) -> dict:
+def release(
+    version_code: int, version_name: str | None, notes: list[dict], *, draft: bool, rollout: float | None
+) -> dict:
     """The track release body for one uploaded bundle."""
     body: dict = {
         "name": f"{version_code} ({version_name})" if version_name else str(version_code),
@@ -138,8 +140,9 @@ def release(version_code: int, version_name: str | None, notes: list[dict], *, d
 
 
 class Client:
-    def __init__(self, key: dict | None = None, session: requests.Session | None = None, *,
-                 access_token: str | None = None) -> None:
+    def __init__(
+        self, key: dict | None = None, session: requests.Session | None = None, *, access_token: str | None = None
+    ) -> None:
         self.session = session or requests.Session()
         if access_token:
             # CI: a short-lived token from workload identity federation; no key exists.
@@ -147,10 +150,14 @@ class Client:
             return
         if key is None:
             raise Failure("no Play credentials: set MAGPIE_PLAY_ACCESS_TOKEN or a service-account key")
-        response = self.session.post(TOKEN_URL, timeout=60, data={
-            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-            "assertion": assertion(key, int(time.time())),
-        })
+        response = self.session.post(
+            TOKEN_URL,
+            timeout=60,
+            data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion": assertion(key, int(time.time())),
+            },
+        )
         if not response.ok:
             raise Failure(f"Google refused the service-account key: {response.status_code}: {response.text}")
         self.session.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
@@ -164,12 +171,27 @@ class Client:
 
     def upload(self, url: str, path: Path) -> dict:
         with path.open("rb") as handle:
-            return self.request("POST", url, params={"uploadType": "media"}, data=handle,
-                                headers={"Content-Type": "application/octet-stream"})
+            return self.request(
+                "POST",
+                url,
+                params={"uploadType": "media"},
+                data=handle,
+                headers={"Content-Type": "application/octet-stream"},
+            )
 
 
-def publish(client: Client, *, track: str, bundle: Path, mapping: Path | None, notes: list[dict],
-            draft: bool, rollout: float | None, version_name: str | None = None, log=print) -> int:
+def publish(
+    client: Client,
+    *,
+    track: str,
+    bundle: Path,
+    mapping: Path | None,
+    notes: list[dict],
+    draft: bool,
+    rollout: float | None,
+    version_name: str | None = None,
+    log=print,
+) -> int:
     """Upload, attach, assign and commit in one edit; abandon the edit on any failure."""
     edit = client.request("POST", f"{API}/edits")["id"]
     try:
@@ -191,8 +213,10 @@ def publish(client: Client, *, track: str, bundle: Path, mapping: Path | None, n
         except Failure:
             pass
         if isinstance(error, Failure) and "draft app" in str(error).lower():
-            raise Failure(f"{error}\nPlay accepts only draft releases until the app's first review; "
-                          "rerun with DRAFT=1 and roll it out in Play Console.") from error
+            raise Failure(
+                f"{error}\nPlay accepts only draft releases until the app's first review; "
+                "rerun with DRAFT=1 and roll it out in Play Console."
+            ) from error
         raise
     log(f"Version code {version_code} is on the {track} track ({body['status']}).")
     return version_code
@@ -232,8 +256,16 @@ def main(argv: list[str] | None = None) -> int:
         notes = release_notes()
         token = os.environ.get("MAGPIE_PLAY_ACCESS_TOKEN")
         client = Client(access_token=token) if token else Client(service_account(os.environ))
-        publish(client, track=args.track, bundle=args.bundle, mapping=mapping, notes=notes,
-                draft=args.draft, rollout=args.rollout, version_name=args.version_name)
+        publish(
+            client,
+            track=args.track,
+            bundle=args.bundle,
+            mapping=mapping,
+            notes=notes,
+            draft=args.draft,
+            rollout=args.rollout,
+            version_name=args.version_name,
+        )
     except Failure as failure:
         print(f"error: {failure}", file=sys.stderr)
         return 1

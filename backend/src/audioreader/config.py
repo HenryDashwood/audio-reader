@@ -85,6 +85,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LOGFIRE_TOKEN", "LOGFIRE_API_KEY"),
     )
 
+    # Per-query spans from background workers dominate Logfire usage.
+    telemetry_sqlalchemy: bool = False
+
     # Whether the spoken text is attached to the telemetry for a command.
     #
     # On, because when a command does the wrong thing the transcript is the

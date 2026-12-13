@@ -120,7 +120,7 @@ async def recoverable_events(
                                 queue.put_nowait(line)
             except CommandCancelled, asyncio.CancelledError:
                 final = error_line("That request was stopped. Any changes already completed remain in your library.")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - stream boundary maps any command failure to a safe reply
                 logger.warning("Voice command failed: %s", type(exc).__name__)
                 # The durable claim remains authoritative even if work partially
                 # committed. Do not invite an automatic repeat of side effects.
