@@ -79,3 +79,38 @@ Use a Release build on a phone; do not uninstall an existing physical-device ins
 - Test no playback history, removed content, offline operation, expired sign-in, and account/server changes.
 - Add each Magpie control to Control Center and the Lock Screen. Confirm both reach the app process and perform the advertised action.
 - Compare native “play … in Magpie” routing with and without the opt-in iOS 27 prototype before enabling it in a release.
+
+## Conversations and Triple Back Tap
+
+Opening Ask Magpie starts listening automatically, including with VoiceOver
+after its opening instruction finishes. After a spoken reply, the listening
+sound and haptic invite another turn. The default follow-up window is 15
+seconds; change it (10, 15, 20 or 30 seconds), or turn off **Keep listening after
+replies**, under Magpie Settings → Conversation. Explicit clarification
+questions still reopen listening when optional follow-ups are off.
+
+Silence during a follow-up ends listening without an error and leaves the
+transcript available. Say “That’s all” or “Goodbye” to close the conversation.
+Starting playback ends listening immediately. Closing the sheet or moving
+Magpie to the background cancels capture. Within the conversation, VoiceOver’s
+two-finger double-tap finishes input, interrupts a response, or restarts
+listening; the app does not replace the player’s Magic Tap behaviour.
+
+Triple Back Tap is assigned by the user in iPhone Settings:
+
+1. In Shortcuts, create a shortcut containing Magpie’s **Ask Magpie** action
+   and save it as **Ask Magpie**.
+2. Open iPhone Settings → Accessibility → Touch → Back Tap → Triple Tap.
+3. Under Shortcuts, select the saved **Ask Magpie** shortcut.
+4. Tap the back of the iPhone three times. Unlock if asked, then wait for the
+   listening cue before speaking.
+
+The same instructions are in Magpie Settings → Siri and Shortcuts. Back Tap
+keeps the Action button’s existing assignment. Magpie cannot assign this
+system gesture itself.
+
+Check Back Tap, Siri handoff, and VoiceOver announcement timing on a physical
+iPhone: cold launch, app already open, voice sheet already open, a second
+spoken turn, silence, “That’s all”, interrupted speech, and starting playback.
+The simulator can verify conversation logic but not rear-tap recognition or
+the real microphone/audio handoff.

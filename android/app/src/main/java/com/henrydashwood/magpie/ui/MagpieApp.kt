@@ -58,6 +58,7 @@ import com.henrydashwood.magpie.data.playbackRates
 import com.henrydashwood.magpie.data.ContentKind
 import com.henrydashwood.magpie.data.DownloadStatus
 import com.henrydashwood.magpie.data.ItemFilingAction
+import com.henrydashwood.magpie.data.LibraryState
 import com.henrydashwood.magpie.data.LibraryItem
 import com.henrydashwood.magpie.data.LibraryFeed
 import com.henrydashwood.magpie.data.NewsletterState
@@ -97,12 +98,10 @@ fun MagpieApp(model: MagpieModel, appleReturn: Int = 0, savedReturn: Int = 0,
     var showingWebsiteSignIns by rememberSaveable { mutableStateOf(false) }
     val shortcutNavigation by model.shortcutNavigation.collectAsStateWithLifecycle()
     val shortcutWorking by model.shortcutWorking.collectAsStateWithLifecycle()
-    val saved by model.saved.collectAsStateWithLifecycle()
     val finished by model.finished.collectAsStateWithLifecycle()
     val dismissedFromLatest by model.dismissedFromLatest.collectAsStateWithLifecycle()
-    val latestItems = if (snapshot.live) snapshot.latestIds.mapNotNull { id -> snapshot.items.find { it.id == id } } else model.library.filter { it.id !in dismissedFromLatest && it.id !in finished }
+    val latestItems = if (snapshot.live) snapshot.rows(snapshot.latestIds) else model.library.filter { it.id !in dismissedFromLatest && it.id !in finished }
     val pendingSources by model.pendingSources.collectAsStateWithLifecycle()
-    val pendingLinks by model.pendingLinks.collectAsStateWithLifecycle()
     var savedListVersion by rememberSaveable { mutableIntStateOf(0) }
     val savedFinishedTab = rememberSaveable { mutableStateOf(false) }
     val playback by model.player.collectAsStateWithLifecycle()
@@ -320,17 +319,12 @@ fun MagpieApp(model: MagpieModel, appleReturn: Int = 0, savedReturn: Int = 0,
                     saveLink = model::saveReaderLink,
                     // The byline links to the show's page when it is one she follows.
                     openFeed = snapshot.feeds.firstOrNull { it.id == selectedItem.sourceId }?.let { feed -> { selectedItemId = null; selectedSource = feed.id } })
-                selectedSource != null -> ItemList(if (snapshot.live) snapshot.feedResults.mapNotNull { id -> snapshot.items.find { it.id == id } } else model.library.filter { it.source == selectedSource }, saved, if (snapshot.live) "" else query, ::openItem, model::play, model::toggleSaved, source = selectedFeed?.title ?: selectedSource, live = snapshot.live,
-                    feedSources = selectedFeed?.sources.orEmpty(), feed = selectedFeed, model = model, loading = snapshot.loading || snapshot.searching,
-                    notice = snapshot.error, retry = ::refresh, searchText = query)
+                selectedSource != null -> FeedList(model, snapshot, selectedFeed, requireNotNull(selectedSource), query, ::openItem)
                 destination == Destination.Following -> Following(snapshot.feeds, query, { selectedSource = it }, pendingSources, model::removePendingSource,
                     snapshot.live, snapshot.loading, snapshot.error, ::refresh, model)
-                destination == Destination.Latest -> ItemList(latestItems, saved, "", ::openItem, model::play, model::toggleSaved, live = snapshot.live, loading = snapshot.loading,
-                    model = model, newsletters = pendingNewsletterState, showContinuation = true, notice = snapshot.error, retry = ::refresh)
+                destination == Destination.Latest -> LatestList(model, snapshot, latestItems, pendingNewsletterState, ::openItem, ::refresh)
                 destination == Destination.Saved -> key(savedListVersion) {
-                    ItemList(if (snapshot.live) snapshot.savedIds.mapNotNull { id -> snapshot.items.find { it.id == id } } else model.library.filter { it.id in saved && it.kind == ContentKind.Article }, saved, query, ::openItem, model::play, model::toggleSaved, savedOnly = true, finished = finished, finish = model::toggleFinished,
-                        pendingLinks = pendingLinks, removePendingLink = model::removePendingLink, live = snapshot.live, model = model, loading = snapshot.loading,
-                        notice = snapshot.error, retry = ::refresh, finishedTab = savedFinishedTab)
+                    SavedList(model, snapshot, query, savedFinishedTab, ::openItem, ::refresh)
                 }
                 else -> SettingsScreen(model, onShortcuts = { showingShortcuts = true }, onDownloads = { showingDownloads = true },
                     onWebsiteSignIns = { showingWebsiteSignIns = true }) { showingAccount = true }
@@ -478,76 +472,103 @@ private fun NoticeRow(message: String) {
     }
 }
 
-@Composable
-private fun ItemList(items: List<LibraryItem>, saved: Set<String>, query: String, open: (LibraryItem) -> Unit, play: (LibraryItem) -> Unit, save: (LibraryItem) -> Unit, source: String? = null, savedOnly: Boolean = false, finished: Set<String> = emptySet(), finish: (LibraryItem) -> Unit = {}, pendingLinks: List<String> = emptyList(), removePendingLink: (String) -> Unit = {}, live: Boolean = false, feedSources: List<String> = emptyList(), loading: Boolean = false, feed: LibraryFeed? = null, model: MagpieModel? = null, newsletters: NewsletterState? = null, showContinuation: Boolean = false,
-    notice: String? = null, retry: () -> Unit = {}, searchText: String = query, finishedTab: MutableState<Boolean>? = null) {
-    val ownTab = rememberSaveable { mutableStateOf(false) }
-    // Hoisted for Saved, so adding a link does not flip the list back to "To read".
-    var showingFinished by (finishedTab ?: ownTab)
-    val preparation = if (savedOnly && live) model?.savedPreparation?.state?.collectAsStateWithLifecycle()?.value else null
-    val pending = if (!showingFinished) preparation?.pending.orEmpty().filter { it.url.contains(query, ignoreCase = true) } else emptyList()
-    // Saved searches titles and the link's site, as on iOS; other lists search titles and sources.
-    val visible = items.filter { (!savedOnly || (it.id in finished) == showingFinished) && (
-        if (savedOnly) it.title.contains(query, ignoreCase = true) || (it.originalUrl?.let { url -> runCatching { java.net.URI(url).host }.getOrNull() }?.contains(query, ignoreCase = true) == true)
-        else "${it.title} ${it.source}".contains(query, ignoreCase = true)) }
-    val playback = model?.player?.collectAsStateWithLifecycle()?.value
-    val started = if (showContinuation && model != null && playback != null) visible.filter { model.listeningPresentation(it, playback).started } else emptyList()
-    val rest = if (started.isEmpty()) visible else visible.filterNot { row -> started.any { it.id == row.id } }
-    val list = if (savedOnly) RowList.Saved else if (source == null) RowList.Latest else RowList.Show
-    fun LazyListScope.storyRows(rows: List<LibraryItem>) {
-        items(rows, key = { it.id }) { item ->
-            // A saved article's preparation status belongs to its row, so it swipes and long-presses with it.
-            val status: (@Composable () -> Unit)? = if (savedOnly && live && model != null && item.kind == ContentKind.Article)
-                { { SavedArticlePreparation(item, model) } } else null
-            if (model != null) LibraryStoryRow(model, item, { open(item) }, { play(item) }, list, status)
-            else StoryRow(item, { open(item) }, { play(item) })
-        }
+private fun LibraryState.rows(ids: List<String>): List<LibraryItem> {
+    val byId = items.associateBy { it.id }
+    return ids.mapNotNull(byId::get)
+}
+
+private fun LazyListScope.storyRows(rows: List<LibraryItem>, model: MagpieModel, open: (LibraryItem) -> Unit,
+    list: RowList, showPreparation: Boolean = false) {
+    items(rows, key = { it.id }) { item ->
+        // Keep preparation status inside the row for swipes and long presses.
+        val status: (@Composable () -> Unit)? = if (showPreparation && item.kind == ContentKind.Article)
+            { { SavedArticlePreparation(item, model) } } else null
+        LibraryStoryRow(model, item, { open(item) }, { model.play(item) }, list, status)
     }
-    val visibleLinks = if (savedOnly && !showingFinished) pendingLinks.filter { it.contains(query, ignoreCase = true) } else emptyList()
+}
+
+@Composable
+private fun FeedList(model: MagpieModel, state: LibraryState, feed: LibraryFeed?, selected: String,
+    query: String, open: (LibraryItem) -> Unit) {
+    val source = feed?.title ?: selected
+    val rows = if (state.live) state.rows(state.feedResults) else state.items.filter { it.source == selected }
+    val visible = if (state.live) rows else rows.filter { "${it.title} ${it.source}".contains(query, ignoreCase = true) }
+    LazyColumn(Modifier.fillMaxSize().testTag("story-list")) {
+        state.error?.let { item { NoticeRow(it) } }
+        item { FeedHeader(source, feed?.countLabel() ?: sourceCount(rows), state.live, feed, model) }
+        item { ListSection(if (query.isNotBlank()) "Results" else feed?.sectionTitle() ?: if (rows.all { it.kind == ContentKind.Article }) "Posts" else "Episodes") }
+        if (!state.loading && !state.searching && visible.isEmpty() && query.isNotBlank())
+            item { EmptyState("Nothing found", "Nothing in $source matches “$query”.") }
+        storyRows(visible, model, open, RowList.Show)
+    }
+}
+
+@Composable
+private fun LatestList(model: MagpieModel, state: LibraryState, rows: List<LibraryItem>, newsletters: NewsletterState?,
+    open: (LibraryItem) -> Unit, retry: () -> Unit) {
+    val empty = rows.isEmpty() && newsletters?.pending.isNullOrEmpty()
+    if (state.live && empty) {
+        state.error?.let { return FailedState("Could not load Latest", it, retry) }
+        if (state.loading) return LoadingState()
+    }
+    val playback by model.player.collectAsStateWithLifecycle()
+    val (started, rest) = rows.partition { model.listeningPresentation(it, playback).started }
     var reviewExpanded by rememberSaveable(newsletters?.revision, newsletters?.pending?.isNotEmpty()) { mutableStateOf(false) }
-    val waitingSenders = newsletters?.pending.orEmpty().isNotEmpty()
-    val nothing = visible.isEmpty() && visibleLinks.isEmpty() && pending.isEmpty() && !waitingSenders
-    if (live && source == null && items.isEmpty() && pending.isEmpty() && !waitingSenders) {
-        if (notice != null) return FailedState(if (savedOnly) "Could not load saved articles" else "Could not load Latest", notice, retry)
-        if (loading) return LoadingState()
+    LazyColumn(Modifier.fillMaxSize().testTag("story-list")) {
+        if (newsletters != null) pendingNewsletters(model, newsletters, reviewExpanded) { reviewExpanded = !reviewExpanded }
+        state.error?.let { item { NoticeRow(it) } }
+        if (!state.loading && empty) item { EmptyState("You're caught up", "New episodes and articles will appear here.", Icons.Rounded.CheckCircleOutline) }
+        if (started.isNotEmpty()) {
+            item(key = "continue-heading") { ListSection("Continue listening") }
+            storyRows(started, model, open, RowList.Latest)
+            item(key = "latest-heading") { ListSection("Latest") }
+        }
+        storyRows(rest, model, open, RowList.Latest)
+    }
+}
+
+@Composable
+private fun SavedList(model: MagpieModel, state: LibraryState, query: String, finishedTab: MutableState<Boolean>,
+    open: (LibraryItem) -> Unit, retry: () -> Unit) {
+    var showingFinished by finishedTab
+    val saved by model.saved.collectAsStateWithLifecycle()
+    val finished by model.finished.collectAsStateWithLifecycle()
+    val pendingLinks by model.pendingLinks.collectAsStateWithLifecycle()
+    val rows = if (state.live) state.rows(state.savedIds) else state.items.filter { it.id in saved && it.kind == ContentKind.Article }
+    val preparation = if (state.live) model.savedPreparation.state.collectAsStateWithLifecycle().value else null
+    val pending = preparation?.pending.orEmpty().filter { !showingFinished && it.url.contains(query, ignoreCase = true) }
+    if (state.live && rows.isEmpty() && pending.isEmpty()) {
+        state.error?.let { return FailedState("Could not load saved articles", it, retry) }
+        if (state.loading) return LoadingState()
+    }
+    val visibleLinks = pendingLinks.filter { !showingFinished && it.contains(query, ignoreCase = true) }
+    val visible = rows.filter { item ->
+        (item.id in finished) == showingFinished && (item.title.contains(query, ignoreCase = true) ||
+            item.originalUrl?.let { url -> runCatching { java.net.URI(url).host }.getOrNull() }?.contains(query, ignoreCase = true) == true)
     }
     LazyColumn(Modifier.fillMaxSize().testTag("story-list")) {
-        if (model != null && newsletters != null) pendingNewsletters(model, newsletters, reviewExpanded) { reviewExpanded = !reviewExpanded }
-        notice?.let { item { NoticeRow(it) } }
-        if (savedOnly) item {
+        state.error?.let { item { NoticeRow(it) } }
+        item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 listOf("To read", "Finished").forEachIndexed { index, title ->
                     SegmentedButton(selected = showingFinished == (index == 1), onClick = { showingFinished = index == 1 }, shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(title) }
                 }
             }
         }
-        if (source != null) {
-            // The header stays while searching; the section becomes "Results", as on iOS.
-            item { FeedHeader(source, feed?.countLabel() ?: sourceCount(items), live, feedSources, feed, model) }
-            item { ListSection(if (searchText.isNotBlank()) "Results" else feed?.sectionTitle() ?: if (items.all { it.kind == ContentKind.Article }) "Posts" else "Episodes") }
-        }
-        if (preparation != null && model != null) item { SavedPreparationStatus(model) }
-        if (!loading && nothing) item { when {
-            source != null && searchText.isNotBlank() -> EmptyState("Nothing found", "Nothing in $source matches “$searchText”.")
-            source != null -> Unit // an empty show says nothing, as on iOS
-            savedOnly -> EmptyState(if (query.isNotBlank()) "No results for “$query”" else "Nothing here yet",
+        if (preparation != null) item { SavedPreparationStatus(model) }
+        if (!state.loading && visible.isEmpty() && visibleLinks.isEmpty() && pending.isEmpty()) item {
+            EmptyState(if (query.isNotBlank()) "No results for “$query”" else "Nothing here yet",
                 if (query.isNotBlank()) "Check the spelling or try a new search." else if (showingFinished) "Articles you finish stay here."
                 else "Share a web page to Magpie, or add a link above.", Icons.Rounded.BookmarkBorder)
-            else -> EmptyState("You're caught up", "New episodes and articles will appear here.", Icons.Rounded.CheckCircleOutline)
-        } }
-        items(pending, key = { "account-pending:${it.id}" }) { if (model != null) SavedPendingRow(it, model) }
-        items(visibleLinks, key = { "pending:$it" }) { url -> PendingLinkRow(url) { removePendingLink(url) } }
-        if (started.isNotEmpty()) {
-            item(key = "continue-heading") { ListSection("Continue listening") }
-            storyRows(started)
-            item(key = "latest-heading") { ListSection("Latest") } // shown whenever Continue listening is, as on iOS
         }
-        storyRows(rest)
+        items(pending, key = { "account-pending:${it.id}" }) { SavedPendingRow(it, model) }
+        items(visibleLinks, key = { "pending:$it" }) { url -> PendingLinkRow(url) { model.removePendingLink(url) } }
+        storyRows(visible, model, open, RowList.Saved, showPreparation = state.live)
     }
 }
 
 @Composable
-private fun FeedHeader(source: String, count: String, live: Boolean = false, sources: List<String> = emptyList(), feed: LibraryFeed? = null, model: MagpieModel? = null) {
+private fun FeedHeader(source: String, count: String, live: Boolean, feed: LibraryFeed?, model: MagpieModel) {
     val largeText = LocalDensity.current.fontScale > 1.3f
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (largeText) SourceArtwork(source, Modifier.size(88.dp), feed?.imageUrl)
@@ -558,10 +579,10 @@ private fun FeedHeader(source: String, count: String, live: Boolean = false, sou
                 Text(source, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading(); customActions = refreshActions })
                 Text(count, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (live && feed != null && model != null) SourceManagementMenu(model, feed) else FeedManagementMenu(source, live, sources)
+            if (live && feed != null) SourceManagementMenu(model, feed) else FeedManagementMenu(source, live, feed?.sources.orEmpty())
         }
         feed?.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (feed != null && model != null) {
+        if (feed != null) {
             val management by model.sourceManager.state.collectAsStateWithLifecycle()
             management.error?.takeIf { management.feed?.id == feed.id && !management.showing }?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
