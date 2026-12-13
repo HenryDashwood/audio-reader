@@ -1,7 +1,7 @@
 """API request/response shapes, kept deliberately separate from the DB models."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
@@ -166,6 +166,15 @@ class EpisodeRead(BaseModel):
     @classmethod
     def https_only(cls, value: str | None) -> str | None:
         return secure_url(value)
+
+    @field_validator("published_at", "saved_at")
+    @classmethod
+    def utc_timestamp(cls, value: datetime | None) -> datetime | None:
+        # Swift's ISO8601DateFormatter rejects naive timestamps; normalize any
+        # timezone-less UTC value (e.g. SQLite-backed runs) at the wire boundary.
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value
 
 
 class EpisodeTextRead(BaseModel):

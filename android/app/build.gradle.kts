@@ -145,6 +145,7 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     // Older transitive Espresso versions reflect on InputManager APIs removed in API 36.1.
@@ -195,4 +196,12 @@ androidComponents.onVariants { variant ->
 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
     compilerOptions.allWarningsAsErrors.set(true)
+}
+tasks.withType<Test>().configureEach {
+    val contractFile = providers.environmentVariable("MAGPIE_CURRENT_CONTRACT_EXCHANGES").orNull
+    if (!contractFile.isNullOrBlank()) {
+        inputs.file(file(contractFile)).withPropertyName("magpieCurrentContractExchanges")
+    } else {
+        inputs.property("magpieCurrentContractExchanges", "")
+    }
 }

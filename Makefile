@@ -1,4 +1,4 @@
-.PHONY: backend-dev backend-check backend-compatibility ios-phone-staging ios-phone-production ios-doctor ios-build ios-index ios-test ios-test-compatibility ios-test-latest ios-phone ios-phone-debug ios-phone-debug-stop app-store-validate app-store-fixtures app-store-backend app-store-screenshot app-store-sync
+.PHONY: backend-dev backend-check backend-compatibility backend-compatibility-android backend-compatibility-all ios-phone-staging ios-phone-production ios-doctor ios-build ios-index ios-test ios-test-compatibility ios-test-latest ios-phone ios-phone-debug ios-phone-debug-stop app-store-validate app-store-fixtures app-store-backend app-store-screenshot app-store-sync
 
 .PHONY: android-doctor android-build android-check android-unit-test android-emulators android-emulator android-test android-run android-run-bundle android-screenshot android-layout android-logs android-phone android-phone-staging android-phone-production android-phone-screenshot android-phone-logs
 
@@ -68,7 +68,13 @@ backend-check:
 	cd backend && uv run pytest ../scripts/tests
 
 backend-compatibility:
-	@python3 scripts/check_backend_compatibility.py
+	@python3 scripts/check_backend_compatibility.py --target ios
+
+backend-compatibility-android:
+	@python3 scripts/check_backend_compatibility.py --target android
+
+backend-compatibility-all:
+	@python3 scripts/check_backend_compatibility.py --target all
 
 ios-phone-staging:
 	@IOS_DEVICE_API_URL=https://audio-reader-staging.up.railway.app ./scripts/ios-dev.sh device

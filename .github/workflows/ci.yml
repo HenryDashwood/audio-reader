@@ -32,6 +32,7 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
       backend: ${{ steps.filter.outputs.backend }}
       compatibility: ${{ steps.filter.outputs.compatibility }}
+      compatibility-android: ${{ steps.filter.outputs.compatibility-android }}
       deploy: ${{ steps.filter.outputs.deploy }}
       ios: ${{ steps.filter.outputs.ios }}
     steps:
@@ -66,7 +67,18 @@ jobs:
               - *shared
               - 'backend/**'
               - 'compatibility/**'
+              - 'ios/Hearful/API/**'
+              - 'ios/Hearful/Voice/Conversation.swift'
               - 'scripts/check_backend_compatibility.py'
+            compatibility-android:
+              - *shared
+              - 'backend/**'
+              - 'scripts/check_backend_compatibility.py'
+              - 'scripts/android-dev.sh'
+              - 'android/app/build.gradle.kts'
+              - 'android/app/src/main/java/com/henrydashwood/magpie/data/**'
+              - 'android/app/src/main/java/com/henrydashwood/magpie/voice/**'
+              - 'android/app/src/test/java/com/henrydashwood/magpie/data/BackendContractReplayTest.kt'
             # What ships to Railway. Only these changes produce a new staging candidate.
             deploy:
               - 'backend/**'
@@ -165,7 +177,7 @@ jobs:
           [[ "$RESULT" == success ]]
 
   compatibility:
-    name: Released iOS client compatibility
+    name: iOS client compatibility (released + current)
     needs: changes
     if: needs.changes.outputs.compatibility == 'true'
     runs-on: macos-latest
@@ -184,12 +196,43 @@ jobs:
           sudo xcode-select -s "$xcode"
       - name: Install frozen backend dependencies
         run: cd backend && uv sync --frozen
-      - name: Test current backend with the frozen released client
+      - name: Replay backend exchanges through released and current Swift clients
         run: make backend-compatibility
+
+  compatibility-android:
+    name: Android client contract replay
+    needs: changes
+    if: needs.changes.outputs.compatibility-android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: '3.14'
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+      - name: Cache Android dependencies
+        uses: actions/cache@v6
+        with:
+          path: build/android-gradle
+          key: android-gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/gradle-daemon-jvm.properties') }}
+          restore-keys: android-gradle-${{ runner.os }}-
+      - name: Install frozen backend dependencies
+        run: cd backend && uv sync --frozen
+      - name: Replay backend exchanges through current Android client
+        run: make backend-compatibility-android
 
   staging:
     name: Deploy backend to staging
-    needs: [changes, backend, ios, compatibility]
+    needs: [changes, backend, ios, compatibility, compatibility-android]
     # A backend deploy always has passing backend and compatibility checks.
     # iOS tests gate it when they ran, and are skipped when the app is unchanged.
     if: >-
@@ -198,6 +241,7 @@ jobs:
       && needs.changes.outputs.deploy == 'true'
       && needs.backend.result == 'success'
       && needs.compatibility.result == 'success'
+      && needs.compatibility-android.result == 'success'
       && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25

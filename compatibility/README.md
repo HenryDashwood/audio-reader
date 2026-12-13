@@ -18,7 +18,7 @@ HTTP exchanges exported from `backend/tests/test_released_client_contract.py`.
 The API, database operations and serialization are real; authentication identity and
 external services are mocked. No credentials or listener data appear in fixtures.
 
-Run `make backend-compatibility` on macOS. CI also runs it before staging deployment.
+Run `make backend-compatibility` on macOS (replays both the frozen v1.4.1 client and the live current Swift client under `ios/Hearful/API/`). Run `make backend-compatibility-android` on macOS or Linux to replay the live current-client exchanges through Android's `HttpLibraryApi` and `HttpVoiceApi` on the JVM, or `make backend-compatibility-all` to run all three together. CI runs both before staging deployment.
 To add a supported release, copy its exact files into a new directory, record the
 source commit and checksums, and extend the runner/harness to execute **both** baselines.
 Do not overwrite the old one. Removing a baseline requires an explicit decision to
