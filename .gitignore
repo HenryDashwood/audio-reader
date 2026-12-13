@@ -4,6 +4,7 @@ __pycache__/
 .env
 .pytest_cache/
 .ruff_cache/
+.hypothesis/
 uv.lock.orig
 .DS_Store
 
