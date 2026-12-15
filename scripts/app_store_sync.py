@@ -1023,6 +1023,10 @@ def status_report(client: Client, app: str, platform: str, *, recent_builds: int
         release = build.get("relationships", {}).get("preReleaseVersion", {}).get("data") or {}
         marketing_version = marketing.get(release.get("id"), "?")
         line = f"  {marketing_version} ({attributes.get('version')}): {attributes.get('processingState')}"
+        if attributes.get("version") == "429":
+            detail = client.get(f"/builds/{build['id']}/buildBetaDetail", allow_not_found=True).get("data")
+            lines.append(f"  Build 429 beta detail: {detail and detail['attributes']}")
+            lines.append(f"  Build audience: {attributes.get('buildAudienceType')}, encryption: {attributes.get('usesNonExemptEncryption')}")
         if attributes.get("expired"):
             line += ", expired"
         review = client.get(f"/builds/{build['id']}/betaAppReviewSubmission", allow_not_found=True).get("data")
