@@ -185,8 +185,8 @@ def distribute(client: Client, app: str, build: str, group_name: str) -> None:
         raise Failure(f"no beta group named {group_name!r}; found: {available}")
 
     client.post(
-        f"/betaGroups/{match['id']}/relationships/builds",
-        {"data": [{"type": "builds", "id": build}]},
+        f"/builds/{build}/relationships/betaGroups",
+        {"data": [{"type": "betaGroups", "id": match["id"]}]},
     )
     print(f"added build to {group_name!r}", flush=True)
 
