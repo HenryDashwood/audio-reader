@@ -184,14 +184,15 @@ def distribute(client: Client, app: str, build: str, group_name: str) -> None:
         available = ", ".join(repr(g["attributes"]["name"]) for g in groups)
         raise Failure(f"no beta group named {group_name!r}; found: {available}")
 
+    if not match["attributes"].get("isInternalGroup", False):
+        submit_for_review(client, build)
+
     client.post(
-        f"/builds/{build}/relationships/betaGroups",
-        {"data": [{"type": "betaGroups", "id": match["id"]}]},
+        f"/betaGroups/{match['id']}/relationships/builds",
+        {"data": [{"type": "builds", "id": build}]},
     )
     print(f"added build to {group_name!r}", flush=True)
 
-    if not match["attributes"].get("isInternalGroup", False):
-        submit_for_review(client, build)
 
 
 def submit_for_review(client: Client, build: str) -> None:
