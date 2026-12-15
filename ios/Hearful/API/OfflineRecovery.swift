@@ -28,13 +28,23 @@ final class OfflineRecovery {
     private var subscriptions: Set<AnyCancellable> = []
     private var lastRetry = Date.distantPast
     private var started = false
+    private(set) var isOffline = false
+    private(set) var canDownloadArticles = false
 
     func start() {
         guard !started else { return }
         started = true
         monitor.pathUpdateHandler = { path in
-            guard path.status == .satisfied else { return }
-            Task { @MainActor in OfflineRecovery.shared.retry(resetBackoff: true) }
+            let online = path.status == .satisfied
+            let wifi = online && path.usesInterfaceType(.wifi) && !path.isExpensive && !path.isConstrained
+            Task { @MainActor in
+                let recovery = OfflineRecovery.shared
+                recovery.isOffline = path.status == .unsatisfied
+                let joinedWiFi = wifi && !recovery.canDownloadArticles
+                recovery.canDownloadArticles = wifi
+                if joinedWiFi { RecentArticleDownloads.shared.refresh() }
+                if online { recovery.retry(resetBackoff: true) }
+            }
         }
         monitor.start(queue: DispatchQueue(label: "com.henrydashwood.hearful.connectivity"))
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
@@ -46,7 +56,7 @@ final class OfflineRecovery {
     }
 
     private func retry(resetBackoff: Bool = false) {
-        guard ShortcutScope.current != nil, UIApplication.shared.applicationState != .background,
+        guard !isOffline, ShortcutScope.current != nil, UIApplication.shared.applicationState != .background,
               Date().timeIntervalSince(lastRetry) >= 5 else { return }
         lastRetry = Date()
         NotificationCenter.default.post(name: .hearfulRetryOffline, object: resetBackoff)

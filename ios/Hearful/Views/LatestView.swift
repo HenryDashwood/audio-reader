@@ -14,6 +14,19 @@ struct LatestView: View {
     @Binding var openEpisode: Episode?
     @State private var clearError: String?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+
+    // Let taller notices scroll with the rows when screen space is limited.
+    private var scrollSyncNotice: Bool {
+        guard typeSize.isAccessibilitySize || verticalSize == .compact else { return false }
+        switch model.state {
+        case .loaded(let episodes): return !episodes.isEmpty || !pendingModel.pending.isEmpty
+        case .stale: return true
+        default: return false
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -35,7 +48,12 @@ struct LatestView: View {
                 }
             }
             .navigationTitle("Latest")
-            .safeAreaInset(edge: .top) { PendingLibraryChanges().padding(.horizontal) }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !scrollSyncNotice {
+                    PendingLibraryChanges(pinned: true)
+                        .background(Color(uiColor: .systemBackground))
+                }
+            }
             // Keep the title in one place rather than changing its size and
             // alignment when the list scrolls.
             .toolbarTitleDisplayMode(.inline)
@@ -76,7 +94,12 @@ struct LatestView: View {
         // Filing by voice has to move the list too: she may well be looking
         // at it — or have VoiceOver reading it — while she speaks.
         .onReceive(NotificationCenter.default.publisher(for: .hearfulRetryOffline)) { _ in
-            if model.needsRetry { Task { await model.load() } }
+            if model.needsRetry {
+                Task {
+                    await model.load()
+                    if case .loaded = model.state { RecentArticleDownloads.shared.refresh() }
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .hearfulEpisodeFiled)) { note in
             if let change = note.object as? EpisodeFiling.Change {
@@ -102,6 +125,7 @@ struct LatestView: View {
         async let episodes: Void = model.load()
         async let pending: Void = pendingModel.load()
         _ = await (episodes, pending)
+        if case .loaded = model.state { RecentArticleDownloads.shared.refresh() }
         // A screenshot launch that named an article opens it once, from the
         // list it belongs to, the way a tap on its row would have.
         if case .article(let id) = ScreenshotRoute.requested, openEpisode == nil {
@@ -111,6 +135,7 @@ struct LatestView: View {
 
     private func episodeList(_ episodes: [Episode], offline: Bool) -> some View {
         List {
+            if scrollSyncNotice { PendingLibraryChanges() }
             OfflineSyncNotice()
             PendingNewslettersSection(model: pendingModel)
             if offline {

@@ -6,6 +6,7 @@ aloud, and `article_text` turns a full article's HTML into paragraphs a
 speech synthesiser can read one at a time.
 """
 
+import hashlib
 import re
 import unicodedata
 from html import unescape
@@ -22,6 +23,11 @@ _BLOCK_TAGS = {
     "blockquote", "figure", "figcaption", "section", "article", "header",
     "footer", "aside", "table", "tr", "pre", "hr",
 }  # fmt: skip
+
+
+def text_version(text: str) -> str:
+    # No Unicode or whitespace normalization: offsets refer to these exact bytes.
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class _TextExtractor(HTMLParser):

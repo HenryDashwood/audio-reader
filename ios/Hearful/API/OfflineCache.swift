@@ -67,10 +67,15 @@ nonisolated struct OfflineCache {
         }
     }
 
+    /// Discarding unopened downloads must never delete the main cache.
+    var automaticArticles: OfflineCache {
+        OfflineCache(directory: directory.appending(path: "RecentArticles", directoryHint: .isDirectory))
+    }
+
     /// Exact versions may also exist in the legacy unversioned slot. An
     /// unknown selection uses only the last resolved copy, never a guessed
     /// version from a directory listing.
-    func article(episodeID: Int, contentID: Int? = nil) -> EpisodeText? {
+    func article(episodeID: Int, contentID: Int? = nil, retainAutomatic: Bool = false) -> EpisodeText? {
         let selectedID = contentID ?? load([Episode].self, for: .savedArticles)?.first { $0.id == episodeID }?.contentID
         let key: Key = selectedID.map { .articleVersion(episodeID: episodeID, contentID: $0) }
             ?? .articleText(episodeID: episodeID)
@@ -81,6 +86,11 @@ nonisolated struct OfflineCache {
         if let value = load(EpisodeText.self, for: key), valid(value) { return value }
         if key != .articleText(episodeID: episodeID),
            let legacy = load(EpisodeText.self, for: .articleText(episodeID: episodeID)), valid(legacy) { return legacy }
+        if selectedID == nil, let automatic = automaticArticles.load(EpisodeText.self, for: key),
+           automatic.contentID == nil, valid(automatic) {
+            if retainAutomatic { save(automatic, for: key) }
+            return automatic
+        }
         return nil
     }
 

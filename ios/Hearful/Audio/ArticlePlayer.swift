@@ -77,6 +77,7 @@ final class ArticlePlayer: ObservableObject, SpeechSynthesizingDelegate {
     /// failed on it twice. The next passage goes back to the chosen voice.
     private var useFallbackVoice = false
     private let activateAudioSession: @MainActor () throws -> Void
+    private let isOffline: @MainActor () -> Bool
     private let loadDeadlineSleep: @MainActor @Sendable (Duration) async throws -> Void
     private(set) var awaitingWordPause = false
     private var needsInterruptionRecovery = false
@@ -121,6 +122,7 @@ final class ArticlePlayer: ObservableObject, SpeechSynthesizingDelegate {
         makeSynthesizer: @escaping @MainActor () -> SpeechSynthesizing = SpeechSynthesizers.make,
         makeFallbackSynthesizer: @escaping @MainActor () -> SpeechSynthesizing = SpeechSynthesizers.makeFallback,
         activateAudioSession: @escaping @MainActor () throws -> Void = AudioSession.configureForPlayback,
+        isOffline: @escaping @MainActor () -> Bool = { OfflineRecovery.shared.isOffline },
         loadDeadlineSleep: @escaping @MainActor @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         }
@@ -134,6 +136,7 @@ final class ArticlePlayer: ObservableObject, SpeechSynthesizingDelegate {
         self.makeSynthesizer = makeSynthesizer
         self.makeFallbackSynthesizer = makeFallbackSynthesizer
         self.activateAudioSession = activateAudioSession
+        self.isOffline = isOffline
         self.loadDeadlineSleep = loadDeadlineSleep
         self.defaults = defaults
         synthesizer.delegate = self
@@ -357,12 +360,12 @@ final class ArticlePlayer: ObservableObject, SpeechSynthesizingDelegate {
             // text we can see makes a brief outage turn a readable article
             // into a spoken network error.
             let scope = ShortcutScope.current
-            let saved = cache.article(episodeID: episode.id, contentID: episode.contentID)
+            let saved = cache.article(episodeID: episode.id, contentID: episode.contentID, retainAutomatic: true)
             let savedMayBeFeedTeaser =
                 episode.link != nil
                 && (saved?.text.count ?? Self.likelyTeaserCharacterLimit)
                     < Self.likelyTeaserCharacterLimit
-            if !andPlay, let saved, !saved.text.isEmpty, !savedMayBeFeedTeaser {
+            if let saved, !saved.text.isEmpty, (!andPlay && !savedMayBeFeedTeaser) || self?.isOffline() == true {
                 guard let self, !Task.isCancelled, self.currentEpisode?.id == episode.id else {
                     return
                 }

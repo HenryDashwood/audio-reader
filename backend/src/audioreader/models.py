@@ -157,6 +157,7 @@ class Episode(Base):
     # emphasis, links and images, none of which survive the trip to speech.
     # Extracted alongside article_text, from the same fetch.
     article_html: Mapped[str | None] = mapped_column(Text)
+    article_extraction_version: Mapped[int | None]
     # Title and description folded down to plain lower-case words, so a spoken
     # phrase can be matched against a back catalogue that a recency window
     # never reaches. Written once at ingest: SQL has no portable way to strip

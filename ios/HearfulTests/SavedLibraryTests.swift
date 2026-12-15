@@ -6,6 +6,8 @@ private actor SavedLibraryTransport: DataTransport {
     var rows: [Episode]
     var textStatus = 200
     var textOffline = false
+    private var disconnected = false
+    func setDisconnected(_ value: Bool) { disconnected = value }
     var wrongTextVersion = false
     func setText(status: Int = 200, offline: Bool = false, wrongVersion: Bool = false) {
         textStatus = status; textOffline = offline; wrongTextVersion = wrongVersion
@@ -30,6 +32,7 @@ private actor SavedLibraryTransport: DataTransport {
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url!.path
         requests.append("\(request.httpMethod ?? "GET") \(path)")
+        if disconnected { throw URLError(.networkConnectionLost) }
         var status = 200
         let data: Data
         if request.httpMethod == "DELETE" {
@@ -467,5 +470,73 @@ extension SavedLibraryTests {
             return
         }
         #expect(cache.article(episodeID: 42) == nil)
+    }
+}
+
+extension SavedLibraryTests {
+    @Test func lostSaveReplyAndRepeatedOutageKeepLocalArticleUntilReconnect() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = SavedLibraryTransport(episode: episode)
+        let (model, _, cache) = try setup(directory, transport: transport)
+        let text = EpisodeText(episodeID: 42, title: "Story", text: "Available without Wi-Fi.", wordCount: 3)
+        #expect(cache.automaticArticles.saveArticle(text))
+        await transport.setDisconnected(true)
+        try await model.save(episode)
+        cache.automaticArticles.clear()
+        await model.load()
+        #expect(model.error == nil && model.waitingForNetwork)
+        #expect(model.queued.count == 1 && model.episodes.first?.id == 42)
+        #expect(cache.article(episodeID: 42) == text)
+        await transport.setDisconnected(false)
+        await model.retryIfDue(reset: true)
+        #expect(model.error == nil && !model.waitingForNetwork && model.queued.isEmpty)
+        await transport.setDisconnected(true)
+        await model.remove(episode)
+        #expect(model.episodes.isEmpty && model.queued.count == 1 && model.error == nil)
+        await transport.setDisconnected(false)
+        await model.retryIfDue(reset: true)
+        #expect(model.episodes.isEmpty && model.queued.isEmpty)
+    }
+
+    @Test func offlineSaveSurvivesRestartAndReplaysOnce() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = SavedLibraryTransport(episode: episode)
+        let (online, inbox, cache) = try setup(directory, transport: transport)
+        let api = HearfulAPI(baseURL: server, transport: transport)
+        let offline = SavedLibrary(api: api, inbox: inbox, cache: cache, offline: { true }, isSignedIn: { true })
+        try await offline.save(episode)
+        #expect(offline.episodes.map(\.id) == [42])
+        #expect(offline.queued.count == 1)
+        #expect(await transport.requests.isEmpty)
+        let reopened = SavedLibrary(api: api, inbox: inbox, cache: cache, offline: { true }, isSignedIn: { true })
+        await reopened.load()
+        #expect(reopened.episodes.first?.savedAt != nil)
+        #expect(reopened.waitingForNetwork && reopened.error == nil)
+        await online.load()
+        await online.load()
+        #expect(online.queued.isEmpty)
+        #expect(await transport.requests.filter { $0 == "POST /saved" }.count == 1)
+    }
+
+    @Test func offlineRemovalSupersedesSaveAndDoesNotCrossAccounts() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = SavedLibraryTransport(episode: episode)
+        let (online, inbox, cache) = try setup(directory, transport: transport)
+        let offline = SavedLibrary(api: HearfulAPI(baseURL: server, transport: transport), inbox: inbox,
+            cache: cache, offline: { true }, isSignedIn: { true }, announce: { _ in })
+        try await offline.save(episode)
+        await offline.remove(episode)
+        #expect(offline.queued.count == 1 && offline.episodes.isEmpty)
+        let first = try #require(inbox.account)
+        try inbox.configure(.init(userID: "other", server: server))
+        await online.load()
+        #expect(await transport.requests.isEmpty)
+        try inbox.configure(first)
+        await online.load()
+        #expect(online.episodes.isEmpty && online.queued.isEmpty)
+        #expect(await transport.requests == ["DELETE /saved/42", "GET /saved"])
     }
 }

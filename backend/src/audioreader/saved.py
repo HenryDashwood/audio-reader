@@ -1,14 +1,11 @@
 """Private saved selections over stable article identities and immutable captures."""
 
 import hashlib
-import re
 from datetime import UTC, datetime
 from typing import Literal
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
-import trafilatura
 from fastapi import HTTPException
-from lxml import html as lxml_html
 from pydantic import BaseModel, Field, HttpUrl, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -18,19 +15,10 @@ from sqlalchemy.orm import joinedload
 from audioreader import positions
 from audioreader.feeds import articles
 from audioreader.feeds.artwork import artwork_url_in_html, favicon_url
+from audioreader.feeds.extraction import extract, normalize_url
 from audioreader.feeds.fetcher import MAX_ARTICLE_BYTES, FeedFetchError, fetch_public_bytes
-from audioreader.feeds.images import normalise_images
 from audioreader.models import ArticleContent, Episode, Feed, PDFDocument, PlaybackPosition, SavedArticle, User, utcnow
-from audioreader.page_capture import (
-    flattened_article,
-    missing_prose,
-    normalise_link_labels,
-    publisher_body,
-    short_illustrated_body,
-    social_post_author,
-    social_title,
-    substantial_paragraphs,
-)
+from audioreader.page_capture import social_post_author, social_title
 from audioreader.schemas import secure_url
 from audioreader.text import article_text, word_count
 
@@ -56,26 +44,6 @@ class SaveRequest(BaseModel):
         if self.url:
             normalize_url(str(self.url))
         return self
-
-
-def normalize_url(url: str) -> str:
-    """Only remove fragments and default ports. Queries can identify private resources."""
-    parts = urlsplit(url)
-    if (
-        parts.scheme not in {"http", "https"}
-        or not parts.hostname
-        or parts.username is not None
-        or parts.password is not None
-        or parts.port not in {None, 80, 443}
-    ):
-        raise ValueError("Use a public HTTP or HTTPS address without login details")
-    host = parts.hostname.lower()
-    if ":" in host:
-        host = f"[{host}]"
-    port = parts.port
-    if port and (parts.scheme, port) not in {("http", 80), ("https", 443)}:
-        host += f":{port}"
-    return urlunsplit((parts.scheme.lower(), host, parts.path or "/", parts.query, ""))
 
 
 async def accessible_episode(session: AsyncSession, user: User, episode_id: int) -> Episode:
@@ -237,139 +205,6 @@ async def capture(
             saved.capture_error = capture_error
         return
     await store_capture(session, user, episode, saved, title, html, text, source, replace=replace, image_url=image_url)
-
-
-def extract(
-    raw: str, *, browser: bool = False, url: str | None = None, article: bool = False
-) -> tuple[str, str | None]:
-    try:
-        page = lxml_html.document_fromstring(raw)
-    except Exception:  # noqa: BLE001 - lxml raises C-level parser error types on malformed HTML
-        # lxml exposes platform-specific parser exception classes from its C module.
-        return "", None
-    # The Nation marks even explicitly free articles as paid in its JSON-LD.
-    # Honor its specific no-paywall tag; do not relax the guard for other sites
-    # or infer access from the amount of text delivered behind a paywall.
-    nation_free = urlsplit(url or "").hostname in {"thenation.com", "www.thenation.com"} and any(
-        "no-paywall" in {tag.strip().lower() for tag in tags.split(",")}
-        for tags in page.xpath('//head/meta[@name="sailthru.tags"]/@content')
-    )
-    if not browser and not nation_free and '"isAccessibleForFree":false' in raw.replace(" ", "").replace("\n", ""):
-        return "", None
-    metadata = trafilatura.extract_metadata(raw)
-    normalise_images(page, url or "")
-    normalise_link_labels(page)
-    # Also protect URL saves and queued captures from older clients. Only Safari
-    # can resolve stylesheet visibility; here we can remove explicit hidden nodes.
-    for node in list(page.iter()):
-        if not isinstance(node.tag, str):
-            continue
-        style = node.get("style", "")
-        if (
-            node.get("hidden") is not None
-            or node.get("aria-hidden", "").lower() == "true"
-            or re.search(
-                r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|"
-                r"content-visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)",
-                style,
-                re.IGNORECASE,
-            )
-        ):
-            if node.getparent() is not None:
-                node.drop_tree()
-    if article:
-        # This is a format declaration, not a trust boundary: sanitize everything.
-        # Identity must be carried by the same envelope as the extracted body.
-        canonical = page.xpath('//link[@rel="canonical"]/@href')
-        bodies = page.xpath("//body/article")
-        try:
-            matches = len(canonical) == 1 and url and normalize_url(canonical[0]) == normalize_url(url)
-        except ValueError:
-            matches = False
-        if not browser or not matches or len(bodies) != 1 or len(page.xpath("//article")) != 1:
-            return "", None
-        html = lxml_html.tostring(bodies[0], encoding="unicode")
-    else:
-        groups = {}
-        for index, node in enumerate(page.xpath("//article[not(ancestor::article)]")):
-            key = node.get("elid") or node.get("itemid") or node.get("data-article-id") or f"node-{index}"
-            groups.setdefault(key, []).append(node)
-        candidates = [
-            nodes
-            for nodes in groups.values()
-            if sum(len(p.text_content().strip()) for node in nodes for p in node.xpath(".//p")) >= 350
-        ]
-        if len(candidates) > 1:
-            hints = page.xpath('//title/text() | //meta[@property="og:title"]/@content')
-            matches = []
-            for nodes in candidates:
-                headings = [h.text_content() for node in nodes for h in node.xpath(".//h1")]
-                if any(_matching_headline(heading, hint) for heading in headings for hint in hints):
-                    matches.append(nodes)
-            if len(matches) != 1:
-                return "", None
-            for nodes in groups.values():
-                if nodes is not matches[0]:
-                    for node in nodes:
-                        node.drop_tree()
-        html = publisher_body(page, url)
-        if html is None and url:
-            canonical = page.xpath('//link[@rel="canonical"]/@href')
-            try:
-                if len(canonical) == 1 and normalize_url(canonical[0]) == normalize_url(url):
-                    html = short_illustrated_body(page)
-            except ValueError:
-                pass
-        if html is None:
-            evidence = (
-                substantial_paragraphs(matches[0] if len(candidates) > 1 else candidates[0]) if candidates else []
-            )
-            bounded = flattened_article(
-                candidates[0] if len(candidates) == 1 else [],
-                page.xpath('//title/text() | //meta[@property="og:title"]/@content'),
-            )
-            source = lxml_html.tostring(page, encoding="unicode")
-            html = articles.extract_with_videos(bounded or source)
-            if bounded and (not html or missing_prose(evidence, html)):
-                html = articles.extract_with_videos(source)
-            if missing_prose(evidence, html):
-                return "", None
-            if (
-                not candidates
-                and word_count(article_text(html)) < 120
-                and re.match(
-                    r"\s*(?:sponsored by|advertisement|subscribe to (?:our|the) newsletter|sign in|log in)\b",
-                    article_text(html),
-                    re.IGNORECASE,
-                )
-            ):
-                return "", None
-    html = articles.sanitised(html)
-    text = article_text(html)
-    if word_count(text) < 120 and re.search(
-        r"subscribe to (?:continue|read)|sign in to (?:continue|read)|"
-        r"already a subscriber|unlock (?:this|the) article",
-        text,
-        re.IGNORECASE,
-    ):
-        return "", None
-    title = metadata.title[:500] if metadata and metadata.title else None
-    if social_post_author(url) and html:
-        selected = lxml_html.fromstring(html)
-        headings = selected.xpath(".//h1")
-        headline = headings[0].text_content() if len(headings) == 1 else None
-        article_titles = page.xpath('//*[@data-testid="twitterArticleTitle"]')
-        if len(article_titles) == 1:
-            headline = article_titles[0].text_content()
-        declared_title = page.xpath("//title/text()")
-        title = social_title(url, declared_title[0] if declared_title else title or "", text, headline)
-    return html, title
-
-
-def _matching_headline(heading: str, hint: str) -> bool:
-    words = re.findall(r"\w+", heading.lower())
-    other = set(re.findall(r"\w+", hint.lower()))
-    return len(words) >= 3 and sum(word in other for word in words) / len(words) >= 0.75
 
 
 async def store_capture(session, user, episode, saved, title, html, text, source, *, replace=False, image_url=None):

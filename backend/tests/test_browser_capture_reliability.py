@@ -12,7 +12,7 @@ from lxml import html as lxml_html
 from PIL import Image
 
 from audioreader import saved
-from audioreader.feeds import articles
+from audioreader.feeds import articles, extraction
 from audioreader.feeds.graphics import static_svg
 from audioreader.feeds.images import normalise_images
 from audioreader.page_capture import (
@@ -167,7 +167,7 @@ def test_generic_capture_rejects_missing_substantial_paragraphs(monkeypatch):
         + "".join(f"<p>{p}</p>" for p in paragraphs)
         + "</article>"
     )
-    monkeypatch.setattr(articles, "extract_with_videos", lambda *_args, **_kwargs: f"<p>{paragraphs[0]}</p>")
+    monkeypatch.setattr(extraction, "extract_with_videos", lambda *_args, **_kwargs: f"<p>{paragraphs[0]}</p>")
     assert saved.extract(raw)[0] == ""
 
 
@@ -218,7 +218,7 @@ def test_bounded_retry_still_rejects_truncated_extraction(monkeypatch):
     raw, url = fixture("split-semantic-article")
     first = lxml_html.fromstring(raw).xpath("//article//p")[0]
     monkeypatch.setattr(
-        articles, "extract_with_videos", lambda *_args, **_kwargs: lxml_html.tostring(first, encoding="unicode")
+        extraction, "extract_with_videos", lambda *_args, **_kwargs: lxml_html.tostring(first, encoding="unicode")
     )
     assert saved.extract(raw, url=url)[0] == ""
 
@@ -308,7 +308,7 @@ def test_prose_completeness_ignores_decks_cards_and_poetry_whitespace_but_not_mi
 
 def test_generic_short_sponsor_is_not_a_successful_article(monkeypatch):
     monkeypatch.setattr(
-        articles, "extract_with_videos", lambda *_args, **_kwargs: "<p>Sponsored by: A promotion</p><p>Today</p>"
+        extraction, "extract_with_videos", lambda *_args, **_kwargs: "<p>Sponsored by: A promotion</p><p>Today</p>"
     )
     assert saved.extract("<html><body>Page chrome</body></html>")[0] == ""
 
@@ -484,3 +484,29 @@ def test_sidebar_inside_article_is_not_missing_body_evidence():
     assert "Opening body paragraph" in html
     assert "Closing body paragraph" in html
     assert "Promoted podcast" not in html
+
+
+@pytest.mark.parametrize("tag", ["article", "main"])
+def test_missing_prose_retries_within_one_story(monkeypatch, tag):
+    opening = "A river changes course every year. " * 12
+    closing = "The final survey documented more than fifty changes. " * 7
+    raw = f"""<body><nav>Unrelated navigation</nav><{tag}><div><p>{opening}</p></div>
+        <aside><p>Sidebar promotion</p></aside><div><p>{closing}</p></div></{tag}></body>"""
+    original = extraction.extract_with_videos
+
+    def truncate_first_pass(source, *, favor_recall=False):
+        if not favor_recall:
+            return f"<p>{opening}</p>"
+        assert "Unrelated navigation" not in source and "Sidebar promotion" not in source
+        return original(source, favor_recall=True)
+
+    monkeypatch.setattr(extraction, "extract_with_videos", truncate_first_pass)
+    html, _ = saved.extract(raw)
+    assert opening.strip() in html and closing.strip() in html
+
+
+def test_long_subscription_cutoff_rejected_even_if_extractor_drops_prompt(monkeypatch):
+    opening = "The river was surveyed in early spring. " * 32
+    raw = f"<article><p>{opening}</p><p>Sign in to read the full article.</p></article>"
+    monkeypatch.setattr(extraction, "extract_with_videos", lambda *_args, **_kwargs: f"<p>{opening}</p>")
+    assert saved.extract(raw)[0] == ""

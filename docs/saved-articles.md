@@ -7,6 +7,19 @@ reader/player. Finishing an item keeps it in Finished.
 
 ## Capture and storage
 
+Feed links and direct URL saves use the same server-side page extractor.
+Magpie uses embedded feed text directly when it has at least 600 characters
+and no recognised closing cue such as “Continue reading”. A linked preview
+can still be read when the page is unavailable, but it does not count as a
+prepared article. A later read retries the page.
+
+For generic pages, Magpie checks substantial paragraphs in the selected
+article or, when there is no article element, a unique article body or main
+region. If text is missing, it retries within that region with layout wrappers
+removed. A result that still omits substantial prose or ends in a recognised
+subscription prompt fails capture. These checks cannot detect every preview,
+especially when a publisher silently ends the response early.
+
 The app and share extension share `group.com.henrydashwood.hearful`. Each pending
 capture is an atomic, protected file tagged with the account and backend address.
 No session credential is put in this container. The share sheet can upload and
@@ -81,6 +94,15 @@ reader can recover when another consumer finishes downloading it. Latest,
 Following, Saved, opened publication lists and last-played metadata survive
 restart. Offline search covers only content already known to the device.
 
+Settings → Downloads → Download recent articles is on by default on iOS.
+When Latest refreshes or Wi-Fi becomes available, Magpie prepares up to five
+unread, unsaved articles from Latest, one at a time. Automatic requests exclude
+cellular, expensive and Low Data Mode connections. Only full responses with a
+word count enter this rotating cache. Opening or saving a copy retains it in
+the normal article cache. Turning off the setting clears only the rotating copies.
+When iOS reports no network path, playback of cached text starts without waiting
+for server progress. With an uncertain connection the usual deadline still applies.
+
 Saved preparation validates the content identity and successful disk write,
 runs at most three downloads concurrently, and exposes failures with Retry.
 Original captures remain queued until prepared text is stored. Text and embedded
@@ -94,8 +116,11 @@ Undo. `POST /actions/offline` binds each `request_id` to its complete intent;
 Undo identifies the original action through `undo_request_id`, so it cannot undo
 an unrelated change from another device. An older backend leaves the change
 queued with a service-update message. Reconnection, foregrounding and periodic
-retry recover pending work with backoff. Queuing add/remove Saved operations
-remains separate work.
+retry recover pending work with backoff. Offline Save and Remove changes for existing episodes persist in an
+account- and server-bound file alongside the cache. The last change per item wins.
+On reconnection Magpie replays membership changes before refreshing Saved, even
+when the tab is closed. An offline save retains any available text, otherwise
+only the bookmark is available until the text downloads.
 
 Local voice transport controls require an installed on-device recognizer, and
 narration requires an installed voice. Remote assistant requests still require

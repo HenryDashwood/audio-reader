@@ -37,6 +37,9 @@ final class SavedLibrary: ObservableObject {
     private let cache: OfflineCache
     private let uploadPDF: (PDFUploadInbox, PDFUploadInbox.Pending) async throws -> Void
     private let announce: (String) -> Void
+    @Published private(set) var waitingForNetwork = false
+    @Published private(set) var queued: [SavedChanges.Change] = []
+    private let offline: () -> Bool
     private let isSignedIn: () -> Bool
     private var removals = Set<Int>()
     private var captureRemovals = Set<UUID>()
@@ -45,10 +48,12 @@ final class SavedLibrary: ObservableObject {
     init(
         api: HearfulAPI = HearfulAPI(), inbox: CaptureInbox = .shared,
         cache: OfflineCache = .shared,
+        offline: @escaping () -> Bool = { OfflineRecovery.shared.isOffline },
         isSignedIn: @escaping () -> Bool = { KeychainTokenStore.token != nil },
         announce: @escaping (String) -> Void = { AccessibilityNotification.Announcement($0).post() },
         uploadPDF: @escaping (PDFUploadInbox, PDFUploadInbox.Pending) async throws -> Void = { try await $0.uploadFromApp($1) }
     ) {
+        self.offline = offline
         self.api = api
         self.inbox = inbox
         self.cache = cache
@@ -84,7 +89,7 @@ final class SavedLibrary: ObservableObject {
     func refreshIfNeeded() async {
         guard let account = currentAccount else { return }
         if let lastRefresh, lastRefresh.account == account, lastRefresh.time.duration(to: .now) < .seconds(30),
-           error == nil, inbox.pending(for: account).isEmpty,
+           !waitingForNetwork, queued.isEmpty, error == nil, inbox.pending(for: account).isEmpty,
            PDFUploadInbox(directory: inbox.directory).pending(for: account).isEmpty {
             return
         }
@@ -108,7 +113,7 @@ final class SavedLibrary: ObservableObject {
     }
 
     var needsRetry: Bool {
-        !pending.isEmpty || !pendingPDFs.isEmpty || error != nil || episodes.contains { availability($0) != .available }
+        waitingForNetwork || !queued.isEmpty || !pending.isEmpty || !pendingPDFs.isEmpty || error != nil || episodes.contains { availability($0) != .available }
     }
     private var generation = 0
     private var schedule = OfflineRetrySchedule()
@@ -121,6 +126,62 @@ final class SavedLibrary: ObservableObject {
             isSignedIn()
         else { return nil }
         return account
+    }
+
+    private func queue(_ episode: Episode, save: Bool, account: CaptureInbox.Account) throws {
+        let journal = SavedChanges(cache: cache, account: account)
+        var changes = try journal.read().filter { $0.episode.id != episode.id }
+        var row = episode
+        if save {
+            row.savedAt = Date()
+            if let text = cache.article(episodeID: row.id, contentID: row.contentID) {
+                guard cache.saveArticle(text) else { throw CocoaError(.fileWriteUnknown) }
+                downloads[DownloadKey(row)] = .available
+            }
+        }
+        changes.append(.init(episode: row, save: save))
+        try journal.write(changes)
+        queued = changes
+        let local = cache.load([Episode].self, for: .savedArticles) ?? episodes
+        episodes = SavedChanges.applying(changes, to: local)
+        cache.save(episodes, for: .savedArticles)
+        invalidateRefresh()
+    }
+
+    private func replay(_ journal: SavedChanges, generation: Int) async throws {
+        let session = HearfulAPI.RequestSession(server: api.baseURL)
+        for change in queued {
+            guard currentAccount == journal.account, self.generation == generation, !Task.isCancelled else { return }
+            let row = change.episode
+            let result: Episode?
+            do {
+                result = try await session.perform {
+                    if change.save {
+                        return try await api.saveArticle(episodeID: row.id, savedAt: row.savedAt)
+                    }
+                    try await api.removeSavedArticle(id: row.id)
+                    return nil
+                }
+            } catch let failure as APIError where [403, 404, 422].contains(failure.statusCode ?? 0) {
+                guard currentAccount == journal.account, self.generation == generation, !Task.isCancelled else { return }
+                // An inaccessible article must not block unrelated edits forever.
+                // The following list refresh restores the server's membership.
+                self.error = "Could not sync “\(row.title)”. " + failure.spokenResponse
+                result = nil
+            }
+            guard currentAccount == journal.account, self.generation == generation, !Task.isCancelled else { return }
+            // A new local intent may have superseded this one during the request.
+            guard queued.contains(where: { $0.id == change.id }) else { continue }
+            if let result {
+                guard result.id == row.id else { throw APIError(underlying: "Unexpected saved episode") }
+                episodes.removeAll { $0.id == row.id }
+                episodes.insert(result, at: 0)
+            }
+            guard cache.save(episodes, for: .savedArticles) else { throw CocoaError(.fileWriteUnknown) }
+            let remaining = queued.filter { $0.id != change.id }
+            try journal.write(remaining)
+            queued = remaining
+        }
     }
 
     func load() async {
@@ -136,14 +197,31 @@ final class SavedLibrary: ObservableObject {
             }
         }
         error = nil
-        if let local = cache.load([Episode].self, for: .savedArticles) {
-            episodes = OfflineLibraryActions.shared.overlay(local)
+        let journal = SavedChanges(cache: cache, account: account)
+        do { queued = try journal.read() }
+        catch {
+            queued = []
+            episodes = []
+            self.error = "Could not read pending changes to Saved."
+            return
         }
+        let local = cache.load([Episode].self, for: .savedArticles) ?? episodes
+        episodes = OfflineLibraryActions.shared.overlay(SavedChanges.applying(queued, to: local))
         await refreshAvailability()
         guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
         pending = inbox.pending(for: account)
         let pdfInbox = PDFUploadInbox(directory: inbox.directory)
         pendingPDFs = pdfInbox.pending(for: account)
+        waitingForNetwork = offline()
+        if waitingForNetwork { return }
+        do { try await replay(journal, generation: generation) }
+        catch {
+            guard currentAccount == account, self.generation == generation else { return }
+            if (error as? APIError)?.isConnectionFailure == true { waitingForNetwork = true }
+            else { self.error = (error as? APIError)?.spokenResponse ?? error.localizedDescription }
+            return
+        }
+        guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
         for pdf in pendingPDFs {
             do { try await uploadPDF(pdfInbox, pdf) }
             catch {
@@ -160,7 +238,7 @@ final class SavedLibrary: ObservableObject {
             let revision = changeRevision
             let loaded = try await api.savedArticles()
             guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
-            episodes = OfflineLibraryActions.shared.overlay(loaded)
+            episodes = OfflineLibraryActions.shared.overlay(SavedChanges.applying(queued, to: loaded))
             await refreshAvailability()
             guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
             if revision == changeRevision { lastRefresh = (account, .now) }
@@ -169,6 +247,10 @@ final class SavedLibrary: ObservableObject {
         } catch {
             guard currentAccount == account, self.generation == generation, !Task.isCancelled else { return }
             if (error as? APIError)?.isAuthFailure == true { episodes = []; return }
+            if (error as? APIError)?.isConnectionFailure == true {
+                waitingForNetwork = true
+                return
+            }
             self.error = (error as? APIError)?.spokenResponse ?? "Could not refresh saved articles."
         }
         for capture in pending {
@@ -200,6 +282,10 @@ final class SavedLibrary: ObservableObject {
                 try inbox.remove(capture)
             } catch {
                 guard currentAccount == account, self.generation == generation else { return }
+                if (error as? APIError)?.isConnectionFailure == true {
+                    waitingForNetwork = true
+                    return
+                }
                 self.error = (error as? APIError)?.spokenResponse ?? error.localizedDescription
                 break
             }
@@ -220,7 +306,7 @@ final class SavedLibrary: ObservableObject {
 
     func download(_ episode: Episode) async {
         guard downloads[DownloadKey(episode)] != .downloading, let account = currentAccount else { return }
-        if cache.article(episodeID: episode.id, contentID: episode.contentID) != nil {
+        if cache.article(episodeID: episode.id, contentID: episode.contentID, retainAutomatic: true) != nil {
             downloads[DownloadKey(episode)] = .available
             return
         }
@@ -250,11 +336,24 @@ final class SavedLibrary: ObservableObject {
     func save(_ episode: Episode) async throws {
         guard let account = currentAccount else { throw CaptureInbox.InboxError.signedOut }
         let generation = self.generation
-        let saved = try await api.saveArticle(episodeID: episode.id)
+        let journal = SavedChanges(cache: cache, account: account)
+        let changes = try journal.read()
+        var saved: Episode?
+        if !offline() && changes.isEmpty {
+            do { saved = try await api.saveArticle(episodeID: episode.id) }
+            catch let failure as APIError where failure.isConnectionFailure {
+                guard currentAccount == account, self.generation == generation else { throw CaptureInbox.InboxError.signedOut }
+                waitingForNetwork = true
+            }
+        }
         guard currentAccount == account, self.generation == generation else {
             throw CaptureInbox.InboxError.signedOut
         }
-        await download(saved)
+        if let saved {
+            await download(saved)
+        } else {
+            try queue(episode, save: true, account: account)
+        }
         NotificationCenter.default.post(name: .hearfulSavedChanged, object: nil)
     }
 
@@ -282,7 +381,16 @@ final class SavedLibrary: ObservableObject {
         await waitForPreparation()
         guard currentAccount == account, self.generation == generation else { return }
         do {
-            try await api.removeSavedArticle(id: episode.id)
+            let changes = try SavedChanges(cache: cache, account: account).read()
+            if offline() || !changes.isEmpty {
+                try queue(episode, save: false, account: account)
+            } else {
+                do { try await api.removeSavedArticle(id: episode.id) }
+                catch let failure as APIError where failure.isConnectionFailure {
+                    guard currentAccount == account, self.generation == generation else { return }
+                    try queue(episode, save: false, account: account)
+                }
+            }
             guard currentAccount == account, self.generation == generation else { return }
             if let link = episode.link {
                 for capture in inbox.pending(for: account) where CaptureInbox.sameArticle(capture.url, link) {
@@ -433,6 +541,8 @@ final class SavedLibrary: ObservableObject {
         downloads = [:]
         pending = []
         pendingPDFs = []
+        queued = []
+        waitingForNetwork = false
         error = nil
     }
 }

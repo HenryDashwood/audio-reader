@@ -7,6 +7,7 @@ struct DownloadsView: View {
     @AppStorage(DownloadSettings.automaticKey) private var automatic = DownloadSettings.defaultAutomatic
     @AppStorage(DownloadSettings.perShowKey) private var perShow = DownloadSettings.defaultPerShow
     @AppStorage(DownloadSettings.wifiOnlyKey) private var wifiOnly = DownloadSettings.defaultWiFiOnly
+    @AppStorage(RecentArticleDownloads.enabledKey) private var recentArticles = true
     @ObservedObject private var downloads = EpisodeDownloads.shared
     @ObservedObject private var player = PlaybackCoordinator.shared
     @State private var confirmingRemoveAll = false
@@ -47,6 +48,13 @@ struct DownloadsView: View {
                         + "connection. With Wi-Fi only on, new episodes wait for Wi-Fi, and Magpie asks before "
                         + "downloading anything you choose over mobile data. Finished episodes are removed a day later."
                 )
+            }
+
+            Section {
+                Toggle("Download recent articles", isOn: $recentArticles)
+                    .onChange(of: recentArticles) { RecentArticleDownloads.shared.refresh() }
+            } footer: {
+                Text("Keep the five newest unread articles from Latest on this device. Downloads use Wi-Fi and pause in Low Data Mode. Saved articles are kept separately.")
             }
 
             Section("On This iPhone") {

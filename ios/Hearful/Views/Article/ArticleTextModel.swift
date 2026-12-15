@@ -48,7 +48,7 @@ final class ArticleTextModel: ObservableObject {
         let scope = ShortcutScope.current
         isLoading = true
         defer { if generation == loadGeneration { isLoading = false } }
-        if let cached = cache.article(episodeID: episodeID, contentID: contentID) {
+        if let cached = cache.article(episodeID: episodeID, contentID: contentID, retainAutomatic: true) {
             exportContentID = cached.contentID
             exportTextVersion = ArticleScript.textVersion(cached.text)
             state = .loaded(Article(text: cached.text, html: cached.html))

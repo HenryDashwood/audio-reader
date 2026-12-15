@@ -521,3 +521,24 @@ struct ArticleProgressPlaybackTests {
         #expect(await api.reports().count == count)
     }
 }
+
+extension ArticleProgressPlaybackTests {
+    @Test func knownOfflinePlaybackSkipsNetworkAndProgressWait() async throws {
+        let api = BookmarkPlaybackAPI()
+        let episode = await api.row()
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = OfflineCache(directory: directory)
+        let text = try await api.articleText(episodeID: episode.id)
+        #expect(cache.saveArticle(text))
+        await api.setReplacement()
+        let synth = SilentSynthesizer()
+        let player = ArticlePlayer(api: api, cache: cache, synthesizer: synth, progressScope: { nil },
+            activateAudioSession: {}, isOffline: { true })
+        defer { player.clear() }
+        player.progressDrain = { Issue.record("Offline playback must not wait for progress sync") }
+        player.play(episode)
+        try await loaded(player)
+        #expect(synth.lastSpoken == "Café 🌱 in the garden.")
+    }
+}

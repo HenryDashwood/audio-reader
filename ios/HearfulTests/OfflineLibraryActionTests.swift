@@ -51,6 +51,7 @@ struct OfflineLibraryActionTests {
         try queue.enqueue(.played, episode: episode)
         await queue.waitForUpload()
         #expect(queue.pending.count == 1)
+        #expect(queue.waitingForNetwork && queue.error == nil)
         #expect(queue.overlay([episode]).first?.completed == true)
         #expect(cache.load([Episode].self, for: .savedArticles)?.first?.completed == true)
         let original = try #require(await transport.bodies.first)

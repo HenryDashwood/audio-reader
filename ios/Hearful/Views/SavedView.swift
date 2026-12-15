@@ -73,6 +73,10 @@ struct SavedView: View {
                     Text("To read").tag(false)
                     Text("Finished").tag(true)
                 }.pickerStyle(.segmented).listRowSeparator(.hidden)
+                if model.waitingForNetwork || !model.queued.isEmpty {
+                    Label(model.queued.isEmpty ? "Offline" : "Changes waiting to sync", systemImage: "icloud.slash")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let error = model.error {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(error).font(.footnote).foregroundStyle(.secondary)
@@ -184,9 +188,6 @@ struct SavedView: View {
             } message: { _ in
                 Text("Download a fresh copy from the original link. If the text changes, listening starts from the beginning. If it fails, your current copy is kept. For pages requiring sign-in, share from Safari to update your saved copy.")
             }
-            .onReceive(NotificationCenter.default.publisher(for: .hearfulRetryOffline)) { note in
-                Task { await model.retryIfDue(reset: note.object as? Bool == true) }
-            }
             .refreshable { await pdfAccess.refresh(); await model.load() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -282,7 +283,12 @@ struct SavedView: View {
 
 struct SaveArticleButton: View {
     let episode: Episode
+    @ObservedObject private var library = SavedLibrary.shared
     @State private var saved = false
+    private var isSaved: Bool {
+        if let pending = library.queued.first(where: { $0.episode.id == episode.id }) { return pending.save }
+        return saved || episode.savedAt != nil || library.episodes.contains { $0.id == episode.id }
+    }
     @State private var saving = false
     @State private var error: String?
     var body: some View {
@@ -290,19 +296,21 @@ struct SaveArticleButton: View {
             saving = true
             Task {
                 do {
-                    try await SavedLibrary.shared.save(episode)
+                    try await library.save(episode)
                     saved = true
-                    UIAccessibility.post(notification: .announcement, argument: "Saved to Magpie")
+                    let queued = library.queued.contains { $0.episode.id == episode.id }
+                    UIAccessibility.post(notification: .announcement,
+                        argument: queued ? "Saved on this device. Waiting to sync." : "Saved to Magpie")
                 } catch {
                     self.error = (error as? APIError)?.spokenResponse ?? error.localizedDescription
                 }
                 saving = false
             }
         } label: {
-            Image(systemName: saved || episode.savedAt != nil ? "bookmark.fill" : "bookmark")
+            Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
         }
         .disabled(saving)
-        .accessibilityLabel(saved || episode.savedAt != nil ? "Saved to Magpie" : "Save for later")
+        .accessibilityLabel(isSaved ? "Saved to Magpie" : "Save for later")
         .alert(
             "Could not save article",
             isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
