@@ -73,6 +73,14 @@ string indices. It is independent of rendered audio seconds and speech speed.
 Explicitly fetching an older, unselected saved snapshot still returns its text
 but does not advertise permission to replace the account's current bookmark.
 
+When a feed supplies only a teaser, the backend checks older cached page
+extractions on the next read. If the new text starts with the exact cached
+text followed by a paragraph break, it can append the missing sections and
+move matching feed bookmarks to the new digest without changing their UTF-16
+offsets. This leaves the listening timestamp, completion state and separately
+saved snapshots intact. A failed fetch leaves the cached copy available for
+another attempt. A rewrite that changes the opening keeps the original copy.
+
 `PUT /episodes/{id}/article-progress` takes immutable `request_id`,
 `expected_revision`, `text_version`, `content_id`, `offset_utf16`, and `completed`.
 It returns the current `episode` and `progress` plus the original write's

@@ -13,73 +13,42 @@ with trafilatura.
 """
 
 import logging
+import re
 
-import nh3
+from lxml import etree  # ty: ignore[unresolved-import] -- compiled extension without stubs.
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from audioreader.feeds.extraction import extract, subscription_cutoff
+from audioreader.feeds.extraction import sanitised as sanitised
 from audioreader.feeds.fetcher import MAX_ARTICLE_BYTES, FeedFetchError, fetch_public_bytes
-from audioreader.feeds.graphics import protect_graphics
-from audioreader.feeds.video import extract_with_videos, normalise_frames
 from audioreader.latex import with_mathml
-from audioreader.models import Episode
-from audioreader.text import article_text, word_count
+from audioreader.models import Episode, PlaybackPosition
+from audioreader.text import article_text, text_version, word_count
 
 logger = logging.getLogger(__name__)
-
-#: MathML's presentation elements, on top of nh3's own allowlist, so a formula
-#: survives the trip to the reader. `semantics`/`annotation` are deliberately
-#: absent: an annotation carries the original TeX, which browsers hide and a
-#: screen reader would happily read out.
-_MATHML_TAGS = {
-    "math", "merror", "mfrac", "mi", "mmultiscripts", "mn", "mo", "mover", "mpadded",
-    "mphantom", "mprescripts", "mroot", "mrow", "ms", "mspace", "msqrt", "mstyle",
-    "msub", "msubsup", "msup", "mtable", "mtd", "mtext", "mtr", "munder", "munderover",
-    "none",
-}  # fmt: skip
-
-_ALLOWED_TAGS = nh3.ALLOWED_TAGS | _MATHML_TAGS | {"iframe"}
-
-#: Operators carry most of MathML's fine typesetting: which brackets grow to
-#: the height of what they hold, how much air sits either side of a sign.
-_OPERATOR_ATTRIBUTES = {
-    "accent", "fence", "largeop", "lspace", "maxsize", "minsize",
-    "movablelimits", "rspace", "separator", "stretchy", "symmetric",
-}  # fmt: skip
-
-#: Enough of MathML's attributes for a formula to keep its shape — how a table
-#: of equations lines up, which fences stretch, where the spaces are.
-_ALLOWED_ATTRIBUTES = {
-    **nh3.ALLOWED_ATTRIBUTES,
-    "iframe": {"src", "title", "loading", "sandbox", "allow", "allowfullscreen", "referrerpolicy"},
-    # The reader gives a display formula a box of its own to scroll in.
-    "span": {"class"},
-    "math": {"display", "xmlns"},
-    "mfrac": {"linethickness"},
-    "mi": {"mathvariant"},
-    "mn": {"mathvariant"},
-    "mo": _OPERATOR_ATTRIBUTES,
-    "mover": {"accent"},
-    "mpadded": {"depth", "height", "lspace", "voffset", "width"},
-    "ms": {"lquote", "rquote"},
-    "mspace": {"depth", "height", "width"},
-    "mstyle": {"displaystyle", "mathvariant", "scriptlevel"},
-    "mtable": {"columnalign", "columnspacing", "displaystyle", "frame", "rowalign", "rowspacing"},
-    "mtd": {"columnalign", "columnspan", "rowalign", "rowspan"},
-    "mtext": {"mathvariant"},
-    "mtr": {"columnalign", "rowalign"},
-    "munder": {"accentunder"},
-    "munderover": {"accent", "accentunder"},
-}
-
-#: Tags stripped along with everything inside them, rather than unwrapped:
-#: the text of a script is not prose, and neither is a TeX annotation.
-_STRIPPED_WHOLE = {"script", "style", "annotation", "annotation-xml"}
 
 #: Feed content shorter than this is treated as a teaser, not the article:
 #: summary-only feeds typically ship a sentence or two, full-content feeds
 #: thousands of characters. Measured on the text, not the markup, so a
 #: paragraph wrapped in a div-per-word template is still a teaser.
 FULL_TEXT_THRESHOLD = 600
+PAGE_EXTRACTION_VERSION = 2
+
+
+def _explicit_preview(text: str) -> bool:
+    return subscription_cutoff(text) or bool(
+        re.search(
+            r"(?:^|\s)(?:continue reading|read more|read (?:the )?full (?:article|post)|view full post)"
+            r"[. …→»›!]*$|\[(?:…|\.\.\.)\]$",
+            text[-100:],
+            re.I,
+        )
+    )
+
+
+def _needs_page(text: str) -> bool:
+    return len(text) < FULL_TEXT_THRESHOLD or _explicit_preview(text)
 
 
 def _is_cached_feed_fallback(episode: Episode) -> bool:
@@ -93,6 +62,12 @@ def _is_cached_feed_fallback(episode: Episode) -> bool:
     """
     if not (episode.link and episode.article_text):
         return False
+    if subscription_cutoff(episode.article_text):
+        return True
+    if _explicit_preview(episode.article_text) and episode.article_text == article_text(
+        sanitised(episode.content_html)
+    ):
+        return True
     fallback_html = sanitised(episode.description)
     return bool(
         fallback_html
@@ -114,11 +89,25 @@ def known_word_count(episode: Episode) -> int | None:
         return word_count(episode.article_text) or None
 
     text = article_text(sanitised(episode.content_html))
-    if episode.link and len(text) < FULL_TEXT_THRESHOLD:
+    if episode.link and _needs_page(text):
         return None
     if not text:
         text = article_text(sanitised(episode.description))
     return word_count(text) or None
+
+
+async def _extend_bookmarks(session: AsyncSession, episode_id: int, old: str, new: str) -> None:
+    # Exact prefix extension keeps every existing UTF-16 offset valid.
+    # Saved snapshots have their own immutable text and version.
+    await session.execute(
+        update(PlaybackPosition)
+        .where(
+            PlaybackPosition.episode_id == episode_id,
+            PlaybackPosition.content_id.is_(None),
+            PlaybackPosition.article_text_version == text_version(old),
+        )
+        .values(article_text_version=text_version(new), updated_at=PlaybackPosition.updated_at)
+    )
 
 
 async def content_for(session: AsyncSession, episode: Episode, *, commit: bool = True) -> tuple[str, str | None]:
@@ -128,10 +117,14 @@ async def content_for(session: AsyncSession, episode: Episode, *, commit: bool =
     temporarily down is retried on the next request.
     """
     cached_feed_fallback = _is_cached_feed_fallback(episode)
-    if episode.article_text and episode.article_html and not cached_feed_fallback:
+    source = sanitised(episode.content_html)
+    embedded = article_text(source)
+    page_url = episode.link if _needs_page(embedded) else None
+    historical = episode.article_text if not cached_feed_fallback else None
+    recheck = page_url and (episode.article_extraction_version or 0) < PAGE_EXTRACTION_VERSION
+    if historical and episode.article_html and not recheck:
         # Restore stripped players from the original feed only when its prose
         # still matches the immutable narration/bookmarks exactly.
-        source = sanitised(episode.content_html)
         if (
             "<iframe" in source
             and "<iframe" not in episode.article_html
@@ -142,26 +135,32 @@ async def content_for(session: AsyncSession, episode: Episode, *, commit: bool =
                 await session.commit()
             else:
                 await session.flush()
-        return episode.article_text, rendered(episode.article_html)
+        return historical, rendered(episode.article_html)
 
-    html = sanitised(episode.content_html)
-    embedded_length = len(article_text(html))
+    html = source
     page_body_won = False
-    if embedded_length < FULL_TEXT_THRESHOLD and episode.link:
-        fetched = await _extract_from_page(episode.link)
-        # The page body wins only when it is actually richer than the feed's.
-        if fetched and len(article_text(fetched)) > len(article_text(html)):
-            html = fetched
+    if page_url:
+        fetched = await _extract_from_page(page_url)
+        fetched_text = article_text(fetched)
+        if historical and episode.article_html:
+            # Never evict a usable copy on a transient error or a paywall.
+            if not fetched or len(fetched_text) < len(historical):
+                return historical, rendered(episode.article_html)
+            html = episode.article_html
+        if fetched and len(fetched_text) > len(embedded):
             page_body_won = True
+            episode.article_extraction_version = PAGE_EXTRACTION_VERSION
+            if historical and fetched_text.startswith(historical + "\n\n"):
+                await _extend_bookmarks(session, episode.id, historical, fetched_text)
+                historical = None
+            if not historical or not episode.article_html:
+                html = fetched
     if not article_text(html):
         html = sanitised(episode.description)
 
-    # An article already read aloud keeps the exact text it was read from.
-    # Re-deriving it could shift the player's estimated timeline under a
-    # position she saved against the old one, and land her in the wrong place.
-    # A known feed fallback is not the historical article text this rule was
-    # designed to preserve. Replace it once the real page becomes available.
-    text = None if cached_feed_fallback and page_body_won else episode.article_text
+    # Keep historical narration unless we proved an append-only repair or
+    # recovered a page for a previously cached feed teaser.
+    text = historical if page_body_won else episode.article_text
     text = text or article_text(html)
     if not text:
         return "", None
@@ -170,7 +169,7 @@ async def content_for(session: AsyncSession, episode: Episode, *, commit: bool =
     # extraction. Leaving it uncached makes the next request retry the page.
     # Existing poisoned rows remain recognisable by the early check above and
     # heal themselves as soon as a later fetch succeeds.
-    cacheable = not episode.link or embedded_length >= FULL_TEXT_THRESHOLD or page_body_won
+    cacheable = not page_url or page_body_won
     if cacheable:
         episode.article_text = text
         episode.article_html = html or None
@@ -185,27 +184,6 @@ async def text_for(session: AsyncSession, episode: Episode) -> str | None:
     """Just the spoken text, for callers that never show anything."""
     text, _ = await content_for(session, episode)
     return text or None
-
-
-def sanitised(html: str | None) -> str:
-    """Feed or page markup reduced to what is safe to render.
-
-    Scripts, arbitrary frames, event handlers and inline styles are removed.
-    Recognised video players get canonical URLs and app-controlled permissions;
-    clients block scripts in the article while allowing isolated player frames.
-    """
-    if not html:
-        return ""
-    html, graphics = protect_graphics(normalise_frames(html))
-    clean = nh3.clean(
-        html,
-        tags=_ALLOWED_TAGS,
-        attributes=_ALLOWED_ATTRIBUTES,
-        clean_content_tags=_STRIPPED_WHOLE,
-    ).strip()
-    for token, image in graphics.items():
-        clean = clean.replace(token, image)
-    return clean
 
 
 def rendered(html: str | None) -> str | None:
@@ -230,17 +208,14 @@ def rendered(html: str | None) -> str | None:
 
 async def _extract_from_page(url: str) -> str | None:
     try:
-        raw, _ = await fetch_public_bytes(url, max_bytes=MAX_ARTICLE_BYTES)
+        raw, final_url = await fetch_public_bytes(url, max_bytes=MAX_ARTICLE_BYTES)
         html = raw.decode("utf-8", errors="replace")
     except FeedFetchError as exc:
         logger.warning("could not fetch article page (%s)", type(exc).__name__)
         return None
 
-    # favor_recall keeps whole paragraphs at the cost of the odd caption —
-    # for listening, a missing paragraph is worse than a stray one. The rest
-    # asks for everything the reader can show: an article stripped to bare
-    # <p> would lose its pictures and every link in it.
-    extracted = extract_with_videos(html, favor_recall=True)
-    if not extracted:
+    try:
+        extracted, _ = extract(html, url=final_url)
+    except etree.ParserError, ValueError:
         return None
-    return sanitised(extracted)
+    return extracted or None

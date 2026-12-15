@@ -10,12 +10,7 @@ from audioreader import positions
 from audioreader.feeds import articles
 from audioreader.models import PlaybackPosition, SavedArticle
 from audioreader.schemas import ArticleBookmark, ArticleProgressState
-from audioreader.text import article_text
-
-
-def text_version(text: str) -> str:
-    # No Unicode or whitespace normalization: offsets refer to these exact bytes.
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+from audioreader.text import article_text, text_version
 
 
 def bookmark(position: PlaybackPosition | None) -> ArticleBookmark | None:

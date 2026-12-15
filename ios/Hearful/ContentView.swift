@@ -125,6 +125,9 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await SavedLibrary.shared.refreshIfNeeded() } }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .hearfulRetryOffline)) { note in
+            Task { await SavedLibrary.shared.retryIfDue(reset: note.object as? Bool == true) }
+        }
         // The Saved tab may be off screen when another view changes the library.
         .onReceive(NotificationCenter.default.publisher(for: .hearfulSavedChanged)) { _ in
             SavedLibrary.shared.invalidateRefresh()

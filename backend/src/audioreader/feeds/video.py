@@ -67,6 +67,35 @@ def normalise_frames(html: str) -> str:
     return lxml_html.tostring(page, encoding="unicode")[5:-6]
 
 
+def _group_prose_sections(page: lxml_html.HtmlElement) -> None:
+    """Tell trafilatura when a body selector matches a section, not the whole story.
+
+    Its first match can already contain enough prose to stop the search.
+    Prefer a shared container for repeated paragraph blocks, keeping figures
+    and headings between them. Never group separate articles or story cards.
+    """
+    for parent in page.xpath("//div | //section | //main | //article"):
+        seen = set()
+        for block in parent.iterchildren("div", "section"):
+            classes = block.get("class", "").split()
+            if not any(
+                re.fullmatch(r"(?:article|post|story|entry)[-_](?:body|content|text)|text|prose", c, re.I)
+                for c in classes
+            ):
+                continue
+            if block.find("p") is None or block.xpath(".//h1 | .//h2/a | .//article"):
+                continue
+            key = (block.tag, frozenset(classes))
+            if key in seen:
+                if not parent.xpath(
+                    "ancestor::article | ancestor-or-self::aside | ancestor-or-self::nav "
+                    "| ancestor-or-self::footer | .//article"
+                ):
+                    parent.set("itemprop", "articleBody")
+                break
+            seen.add(key)
+
+
 def extract_with_videos(source: str, *, favor_recall: bool = False) -> str:
     """Protect players and illustrated figures while trafilatura selects prose.
 
@@ -76,6 +105,7 @@ def extract_with_videos(source: str, *, favor_recall: bool = False) -> str:
     A figure travels with its caption; charts are rebuilt during sanitization.
     """
     page = lxml_html.document_fromstring(normalise_frames(source))
+    _group_prose_sections(page)
     videos: dict[str, str] = {}
     for frame in page.xpath("//iframe | //svg[not(ancestor::svg)] | //figure[.//img]"):
         if page not in frame.iterancestors():

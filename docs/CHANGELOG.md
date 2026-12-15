@@ -3,6 +3,16 @@
 User-facing iOS release notes. Version selection, note preparation, and
 publishing follow the [mobile release guide](mobile-releases.md#ios).
 
+## 1.6.11
+
+Magpie now downloads up to five recent unread articles over Wi-Fi. You can
+turn this off in Settings under Downloads. When you're offline, downloaded
+articles start playing straight away, and you can save or remove articles
+without waiting for a connection. Your changes sync when you're back online.
+
+We've also improved how Magpie reads articles split across several sections
+and made sync messages easier to read.
+
 ## 1.6.10
 
 Saved articles open faster, especially in larger libraries. When you switch

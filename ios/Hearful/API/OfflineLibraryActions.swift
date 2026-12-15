@@ -17,6 +17,7 @@ final class OfflineLibraryActions: ObservableObject {
     private struct Envelope: Codable { let owner: String; let entries: [Entry] }
     @Published private(set) var pending: [Entry] = []
     @Published private(set) var error: String?
+    @Published private(set) var waitingForNetwork = false
     private let directory: URL
     private let api: HearfulAPIProtocol
     private let scope: () -> String?
@@ -48,7 +49,7 @@ final class OfflineLibraryActions: ObservableObject {
         guard let key = scope(), isProgressToken(key) else { throw CaptureInbox.InboxError.signedOut }
         if owner != key {
             upload?.cancel(); upload = nil
-            pending = []; owner = nil
+            pending = []; owner = nil; waitingForNetwork = false
             error = nil; schedule.reset()
             let file = directory.appending(path: key + ".json")
             if FileManager.default.fileExists(atPath: file.path) {
@@ -161,6 +162,7 @@ final class OfflineLibraryActions: ObservableObject {
                     }
                     try save(Array(pending.dropFirst()), owner: key)
                     error = nil
+                    waitingForNetwork = false
                     schedule.reset()
                     NotificationCenter.default.post(name: .hearfulSavedChanged, object: nil)
                     NotificationCenter.default.post(name: .hearfulSubscriptionsChanged, object: nil)
@@ -168,7 +170,10 @@ final class OfflineLibraryActions: ObservableObject {
             } catch {
                 guard scope() == key, !Task.isCancelled else { return }
                 schedule.failed()
-                if (error as? APIError)?.statusCode == 404 {
+                waitingForNetwork = (error as? APIError)?.isConnectionFailure == true
+                if waitingForNetwork {
+                    self.error = nil
+                } else if (error as? APIError)?.statusCode == 404 {
                     self.error = "Changes are saved on this device. Sync needs the updated Magpie service."
                 } else {
                     self.error = (error as? APIError)?.spokenResponse ?? "Changes are saved on this device and will sync when connected."
@@ -210,28 +215,101 @@ final class OfflineLibraryActions: ObservableObject {
     func waitForUpload() async { await upload?.value }
     func clear() {
         upload?.cancel(); upload = nil; owner = nil; pending = []; error = nil; schedule.reset()
+        waitingForNetwork = false
         try? FileManager.default.removeItem(at: directory)
     }
 }
 
 struct PendingLibraryChanges: View {
     @ObservedObject private var actions = OfflineLibraryActions.shared
+    var pinned = false
+
     var body: some View {
         // Routine uploads are silent; show recovery controls only after a failure.
-        if !actions.pending.isEmpty, let error = actions.error {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(error)
-                    .font(.footnote).foregroundStyle(.secondary)
-                HStack {
-                    Button("Retry sync") { actions.retry(force: true) }
-                    if actions.pending.last?.action != "undo" {
-                        Button("Undo last change") {
-                            do { try actions.undo() }
-                            catch { OfflineSyncStatus.shared.report("The change could not be undone. Please try again.") }
-                        }
+        if !actions.pending.isEmpty {
+            Group {
+                if let error = actions.error {
+                    LibrarySyncNotice(message: error, canUndo: canUndo, retry: { actions.retry(force: true) }, undo: undo)
+                } else if actions.waitingForNetwork {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { waitingControls }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading) { waitingControls }
                     }
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .padding(.horizontal, pinned ? 16 : 0)
+            .padding(.vertical, pinned ? 8 : 0)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private var canUndo: Bool { actions.pending.last?.action != "undo" }
+
+    @ViewBuilder private var waitingControls: some View {
+        Label("Saved on device", systemImage: "icloud.slash")
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Changes saved on this device. Waiting to sync.")
+        if canUndo {
+            Button("Undo last change", action: undo)
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func undo() {
+        do { try actions.undo() }
+        catch { OfflineSyncStatus.shared.report("The change could not be undone. Please try again.") }
+    }
+}
+
+struct LibrarySyncNotice: View {
+    let message: String
+    let canUndo: Bool
+    let retry: () -> Void
+    let undo: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label {
+                    Text("Sync paused")
+                        .font(.subheadline.weight(.semibold))
+                } icon: {
+                    Image(systemName: "icloud.slash")
+                        .foregroundStyle(.secondary)
+                }
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { controls }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) { controls }
+            }
+            .font(.subheadline.weight(.medium))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder private var controls: some View {
+        Button("Retry sync", action: retry)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .frame(minHeight: 44)
+        if canUndo {
+            Button("Undo last change", action: undo)
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
         }
     }
 }

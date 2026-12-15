@@ -38,7 +38,12 @@ def flattened_article(nodes, hints: list[str]) -> str | None:
         sum(word in set(re.findall(r"\w+", hint.lower())) for word in words) / len(words) >= 0.75 for hint in hints
     ):
         return None
-    article = deepcopy(nodes[0])
+    return flattened_body(nodes[0])
+
+
+def flattened_body(node) -> str:
+    """Remove layout wrappers and unrelated sections from an identified body."""
+    article = deepcopy(node)
     for node in list(article.iterdescendants()):
         if not isinstance(node.tag, str):
             continue
