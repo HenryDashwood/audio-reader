@@ -525,3 +525,51 @@ def test_works_in_progress_keeps_prose_around_reference_button(browser):
     assert article_text(html) == (
         f"{opening.strip()}\n\nHere is the theory. Towns grew. {opening.strip()}\n\nClosing argument."
     )
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "<sup><button>1</button></sup>",
+        '<sup><a href="#citation-9">[9]</a></sup>',
+        '<a href="#fn:2">2</a>',
+        '<a role="doc-noteref" href="#other">†</a>',
+        '<span class="footnote-ref">³</span>',
+        '<a href="#cite_note-book-3">[3]</a>',
+    ],
+)
+def test_generic_retry_ignores_only_note_controls(monkeypatch, marker):
+    opening = "Railways changed the shape of the city. " * 10
+    closing = "The final sentence must survive."
+    raw = f"<article><p>{opening}{marker} {closing}</p></article>"
+    calls = []
+
+    def strip_controls(source, *, favor_recall=False):
+        calls.append(source)
+        return f"<p>{opening} {closing}</p>"
+
+    monkeypatch.setattr(extraction, "extract_with_videos", strip_controls)
+    html, _ = saved.extract(raw, url="https://example.org/story")
+    assert closing in html
+    assert len(calls) == 2 and marker not in calls[-1]
+
+
+@pytest.mark.parametrize(
+    "lost", ["<sup>2</sup>", '<a href="#chapter">3</a>', '<span class="footnote">More prose</span>', "important words"]
+)
+def test_note_retry_still_rejects_missing_content(monkeypatch, lost):
+    opening = "The survey recorded the area in square metres. " * 9
+    raw = f"<article><p>{opening}<sup><button>1</button></sup> m{lost} in total.</p></article>"
+    monkeypatch.setattr(extraction, "extract_with_videos", lambda *args, **kwargs: f"<p>{opening} m in total.</p>")
+    assert saved.extract(raw)[0] == ""
+
+
+@pytest.mark.parametrize("root", ["article", "main"])
+def test_generic_footnote_button_with_real_extractor(root):
+    opening = "The railway connected the villages to the city. " * 9
+    raw = f"""<{root}><p>{opening}A new route opened.<sup><button>1</button></sup> More lines followed.</p>
+        <p>The station is still there today.</p></{root}>"""
+    html, _ = saved.extract(raw, url="https://example.org/railways")
+    assert (
+        article_text(html) == f"{opening}A new route opened. More lines followed.\n\nThe station is still there today."
+    )
