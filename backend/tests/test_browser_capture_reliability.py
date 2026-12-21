@@ -510,3 +510,18 @@ def test_long_subscription_cutoff_rejected_even_if_extractor_drops_prompt(monkey
     raw = f"<article><p>{opening}</p><p>Sign in to read the full article.</p></article>"
     monkeypatch.setattr(extraction, "extract_with_videos", lambda *_args, **_kwargs: f"<p>{opening}</p>")
     assert saved.extract(raw)[0] == ""
+
+
+@pytest.mark.parametrize("browser", [False, True])
+def test_works_in_progress_keeps_prose_around_reference_button(browser):
+    opening = "The first railway suburbs appeared outside the city. " * 8
+    raw = f"""<main><article><div class="single-article__article-content">
+        <p>{opening}</p>
+        <section class="newsletter-signup newsletter-signup--article">Join our newsletter</section>
+        <p>Here is the theory.<sup class="article-reference"><button>1</button></sup> Towns grew. {opening}</p>
+        <p>Closing argument.</p>
+        </div></article><aside>Print subscription</aside></main>"""
+    html, _ = saved.extract(raw, url="https://worksinprogress.co/issue/green-belts/", browser=browser)
+    assert article_text(html) == (
+        f"{opening.strip()}\n\nHere is the theory. Towns grew. {opening.strip()}\n\nClosing argument."
+    )

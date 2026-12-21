@@ -145,6 +145,22 @@ def publisher_body(page, url: str | None) -> str | None:
             body.append(captured)
         if sum(len(p.text_content().strip()) for p in body.iter("p")) < 350:
             return ""
+    elif parsed.hostname in {"worksinprogress.co", "www.worksinprogress.co"} and parsed.path.startswith("/issue/"):
+        contents = [
+            node for node in page.xpath("//article//div") if "single-article__article-content" in _classes(node)
+        ]
+        if len(contents) != 1:
+            return None
+        body.append(deepcopy(contents[0]))
+        # The footnote jump button otherwise counts as missing prose when
+        # the generic extractor discards it. Keep the sentence after it.
+        for node in body.xpath(".//section | .//sup"):
+            if "newsletter-signup" in _classes(node) or (
+                "article-reference" in _classes(node) and node.find("button") is not None
+            ):
+                node.drop_tree()
+        if not any(p.text_content().strip() for p in body.iter("p")):
+            return ""
     elif parsed.hostname == "simonwillison.net" and re.fullmatch(
         r"/\d{4}/[A-Za-z]{3}/\d{1,2}/sighting-[0-9]+/", parsed.path
     ):
