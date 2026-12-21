@@ -152,13 +152,10 @@ def publisher_body(page, url: str | None) -> str | None:
         if len(contents) != 1:
             return None
         body.append(deepcopy(contents[0]))
-        # The footnote jump button otherwise counts as missing prose when
-        # the generic extractor discards it. Keep the sentence after it.
-        for node in body.xpath(".//section | .//sup"):
-            if "newsletter-signup" in _classes(node) or (
-                "article-reference" in _classes(node) and node.find("button") is not None
-            ):
+        for node in body.xpath(".//section"):
+            if "newsletter-signup" in _classes(node):
                 node.drop_tree()
+        remove_note_markers([body])
         if not any(p.text_content().strip() for p in body.iter("p")):
             return ""
     elif parsed.hostname == "simonwillison.net" and re.fullmatch(
@@ -266,6 +263,31 @@ def _prose_text(node) -> str:
     for media in copy.xpath(".//script | .//style | .//svg | .//iframe"):
         media.drop_tree()
     return " ".join(copy.text_content().split())
+
+
+_NOTE_LABEL = re.compile(r"(?:\d{1,4}|\[\d{1,4}\]|\(\d{1,4}\)|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,4}|[*†‡§]{1,3}|[a-z])", re.I)
+_NOTE_TARGET = re.compile(r"#(?:fn|ftn|footnote|endnote|note|cite_note|ref)(?:[-_:.]|\d|$)", re.I)
+
+
+_NOTE_CLASSES = {"footnote-ref", "footnote-reference", "footnote", "noteref", "article-reference"}
+
+
+def remove_note_markers(nodes) -> bool:
+    """Strip short footnote controls without stripping unmarked exponents or note text."""
+    changed = False
+    for root in nodes:
+        for marker in root.xpath(".//p//sup | .//p//a | .//p//button | .//p//span"):
+            if not _NOTE_LABEL.fullmatch(marker.text_content().strip()):
+                continue
+            if (
+                marker.get("role") == "doc-noteref"
+                or _classes(marker) & _NOTE_CLASSES
+                or _NOTE_TARGET.search(marker.get("href", ""))
+                or (marker.tag == "sup" and marker.xpath('.//button | .//a[contains(@href, "#")]'))
+            ):
+                marker.drop_tree()
+                changed = True
+    return changed
 
 
 def substantial_paragraphs(nodes) -> list[str]:

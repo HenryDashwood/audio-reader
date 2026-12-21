@@ -16,6 +16,7 @@ from audioreader.page_capture import (
     missing_prose,
     normalise_link_labels,
     publisher_body,
+    remove_note_markers,
     short_illustrated_body,
     social_post_author,
     social_title,
@@ -148,6 +149,10 @@ def _generic_body(page, selected) -> str:
         html = extract_with_videos(source)
     if missing_prose(evidence, html):
         # Retry only the identified story. Multiple nodes here share a publisher ID.
+        # Some extractors drop note controls or flatten them into plain digits.
+        # Compare the same prose on both sides, preserving the original first pass.
+        if remove_note_markers(selected):
+            evidence = substantial_paragraphs(selected)
         retry = "<article>" + "".join(flattened_body(node) for node in selected) + "</article>"
         html = extract_with_videos(retry, favor_recall=True)
         if missing_prose(evidence, html):
